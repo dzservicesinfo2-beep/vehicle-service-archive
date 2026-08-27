@@ -6,6 +6,10 @@ export default function EditServiceVisit({
   onSaved,
   onCancel,
 }) {
+  const [serviceDate, setServiceDate] = useState(
+    visit.service_date || ''
+  )
+
   const [entryReport, setEntryReport] = useState(
     visit.entry_report || ''
   )
@@ -57,11 +61,18 @@ export default function EditServiceVisit({
   async function saveVisit(event) {
     event.preventDefault()
 
+    if (!serviceDate) {
+      alert('Workshop visit date is required.')
+      return
+    }
+
     setSaving(true)
 
     const { data, error } = await supabase
       .from('service_visits')
       .update({
+        service_date: serviceDate,
+
         entry_report: entryReport.trim(),
         repairs_report: repairsReport.trim(),
         repair_parts: repairParts.trim(),
@@ -113,12 +124,30 @@ export default function EditServiceVisit({
         <h4>Edit Service Visit</h4>
 
         <p>
-          Update the recorded visit details, mileage,
+          Update the actual workshop date, mileage,
           technician, reports and next-service information.
         </p>
       </div>
 
       <div className="form-grid">
+        <div className="form-group">
+          <label
+            htmlFor={`edit-service-date-${visit.id}`}
+          >
+            Actual workshop visit date
+          </label>
+
+          <input
+            id={`edit-service-date-${visit.id}`}
+            type="date"
+            value={serviceDate}
+            onChange={(event) =>
+              setServiceDate(event.target.value)
+            }
+            required
+          />
+        </div>
+
         <div className="form-group">
           <label htmlFor={`edit-mileage-${visit.id}`}>
             Vehicle mileage

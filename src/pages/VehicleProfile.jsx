@@ -32,6 +32,8 @@ export default function VehicleProfile({
 }) {
   const [newVisit, setNewVisit] = useState(null)
   const [newPhoto, setNewPhoto] = useState(null)
+  const [timelineRefreshKey, setTimelineRefreshKey] =
+    useState(0)
 
   const [showEditVehicle, setShowEditVehicle] =
     useState(false)
@@ -87,7 +89,12 @@ export default function VehicleProfile({
 
   function handleVisitAdded(visit) {
     setNewVisit(visit)
+    setTimelineRefreshKey((currentKey) => currentKey + 1)
     setShowNewServiceVisit(false)
+  }
+
+  function handleVisitUpdated() {
+    setTimelineRefreshKey((currentKey) => currentKey + 1)
   }
 
   return (
@@ -303,6 +310,7 @@ export default function VehicleProfile({
             <ServiceHistory
               registration={vehicle.registration}
               newVisit={newVisit}
+              onVisitUpdated={handleVisitUpdated}
             />
           </div>
         </section>
@@ -358,6 +366,7 @@ export default function VehicleProfile({
 
           <VehicleTimeline
             registration={vehicle.registration}
+            refreshKey={timelineRefreshKey}
           />
         </section>
 

@@ -1,8 +1,27 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 
+function formatTimelineDate(dateValue, dateOnly = false) {
+  if (!dateValue) {
+    return 'Date not recorded'
+  }
+
+  if (dateOnly) {
+    return new Date(
+      `${dateValue}T00:00:00`
+    ).toLocaleDateString('en-IE', {
+      day: '2-digit',
+      month: 'long',
+      year: 'numeric',
+    })
+  }
+
+  return new Date(dateValue).toLocaleString('en-IE')
+}
+
 export default function VehicleTimeline({
   registration,
+  refreshKey = 0,
 }) {
   const [events, setEvents] = useState([])
   const [loading, setLoading] = useState(true)
@@ -42,7 +61,8 @@ export default function VehicleTimeline({
         visitsResult.data || []
       ).map((visit) => ({
         id: `visit-${visit.id}`,
-        date: visit.created_at || visit.service_date,
+        date: visit.service_date,
+        dateOnly: true,
         title: 'Service Visit',
         detail:
           visit.completion_summary ||
@@ -55,6 +75,7 @@ export default function VehicleTimeline({
       ).map((file) => ({
         id: `file-${file.id}`,
         date: file.created_at,
+        dateOnly: false,
         title: file.category,
         detail:
           file.description ||
@@ -66,6 +87,7 @@ export default function VehicleTimeline({
       ).map((audit) => ({
         id: `audit-${audit.id}`,
         date: audit.created_at,
+        dateOnly: false,
         title: `${audit.action} — ${audit.table_name}`,
         detail:
           audit.changed_by_email ||
@@ -77,18 +99,24 @@ export default function VehicleTimeline({
           ...visitEvents,
           ...fileEvents,
           ...auditEvents,
-        ].sort(
-          (first, second) =>
-            new Date(second.date) -
-            new Date(first.date)
-        )
+        ].sort((first, second) => {
+          const firstDate = first.dateOnly
+            ? new Date(`${first.date}T00:00:00`)
+            : new Date(first.date)
+
+          const secondDate = second.dateOnly
+            ? new Date(`${second.date}T00:00:00`)
+            : new Date(second.date)
+
+          return secondDate - firstDate
+        })
       )
 
       setLoading(false)
     }
 
     loadTimeline()
-  }, [registration])
+  }, [registration, refreshKey])
 
   return (
     <div style={{ marginTop: '30px' }}>
@@ -113,7 +141,10 @@ export default function VehicleTimeline({
             <strong>{event.title}</strong>
 
             <p style={{ margin: '5px 0' }}>
-              {new Date(event.date).toLocaleString()}
+              {formatTimelineDate(
+                event.date,
+                event.dateOnly
+              )}
             </p>
 
             <p>{event.detail}</p>

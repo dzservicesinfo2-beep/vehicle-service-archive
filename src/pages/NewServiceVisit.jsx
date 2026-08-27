@@ -11,6 +11,15 @@ function createEmptyPart() {
   }
 }
 
+function getLocalToday() {
+  const now = new Date()
+  const timezoneOffset = now.getTimezoneOffset() * 60000
+
+  return new Date(now.getTime() - timezoneOffset)
+    .toISOString()
+    .split('T')[0]
+}
+
 function getDraftStorageKey(registration) {
   return `dz-services:new-service-draft:${registration}`
 }
@@ -32,6 +41,8 @@ function loadDraft(registration) {
     const parsedDraft = JSON.parse(savedDraft)
 
     return {
+      workshopVisitDate:
+        parsedDraft.workshopVisitDate || getLocalToday(),
       entryReport: parsedDraft.entryReport || '',
       repairsReport: parsedDraft.repairsReport || '',
       completionSummary:
@@ -65,6 +76,11 @@ export default function NewServiceVisit({
     () => loadDraft(vehicle?.registration),
     [vehicle?.registration]
   )
+
+  const [workshopVisitDate, setWorkshopVisitDate] =
+    useState(
+      initialDraft?.workshopVisitDate || getLocalToday()
+    )
 
   const [entryReport, setEntryReport] = useState(
     initialDraft?.entryReport || ''
@@ -117,6 +133,7 @@ export default function NewServiceVisit({
     }
 
     const draft = {
+      workshopVisitDate,
       entryReport,
       repairsReport,
       completionSummary,
@@ -136,6 +153,7 @@ export default function NewServiceVisit({
     )
   }, [
     vehicle?.registration,
+    workshopVisitDate,
     entryReport,
     repairsReport,
     completionSummary,
@@ -191,6 +209,11 @@ export default function NewServiceVisit({
     setErrorMessage('')
     setSuccessMessage('')
 
+    if (!workshopVisitDate) {
+      setErrorMessage('Workshop visit date is required.')
+      return
+    }
+
     const hasContent =
       entryReport.trim() ||
       repairsReport.trim() ||
@@ -228,9 +251,7 @@ export default function NewServiceVisit({
         .insert([
           {
             registration: vehicle.registration,
-            service_date: new Date()
-              .toISOString()
-              .split('T')[0],
+            service_date: workshopVisitDate,
 
             entry_report: entryReport.trim(),
             repairs_report: repairsReport.trim(),
@@ -364,6 +385,7 @@ export default function NewServiceVisit({
       }
     }
 
+    setWorkshopVisitDate(getLocalToday())
     setEntryReport('')
     setRepairsReport('')
     setCompletionSummary('')
@@ -428,6 +450,36 @@ export default function NewServiceVisit({
         className="service-form"
         onSubmit={saveVisit}
       >
+        <section className="service-form-section">
+          <div className="service-form-section-heading">
+            <h4>Workshop Visit Date</h4>
+
+            <p>
+              Choose the actual date the vehicle attended the
+              workshop. This date is used in the vehicle
+              service history and timeline.
+            </p>
+          </div>
+
+          <div className="form-grid">
+            <div className="form-group">
+              <label htmlFor="workshop-visit-date">
+                Actual workshop visit date
+              </label>
+
+              <input
+                id="workshop-visit-date"
+                type="date"
+                value={workshopVisitDate}
+                onChange={(event) =>
+                  setWorkshopVisitDate(event.target.value)
+                }
+                required
+              />
+            </div>
+          </div>
+        </section>
+
         <section className="service-form-section">
           <div className="service-form-section-heading">
             <h4>Service Reports</h4>

@@ -8,6 +8,7 @@ import StatusMessage from '../components/StatusMessage'
 export default function ServiceHistory({
   registration,
   newVisit,
+  onVisitUpdated,
 }) {
   const [visits, setVisits] = useState([])
   const [partsByVisit, setPartsByVisit] = useState({})
@@ -188,12 +189,34 @@ export default function ServiceHistory({
 
   function handleVisitSaved(updatedVisit) {
     setVisits((currentVisits) =>
-      currentVisits.map((currentVisit) =>
-        currentVisit.id === updatedVisit.id
-          ? updatedVisit
-          : currentVisit
-      )
+      currentVisits
+        .map((currentVisit) =>
+          currentVisit.id === updatedVisit.id
+            ? updatedVisit
+            : currentVisit
+        )
+        .sort((first, second) => {
+          const dateDifference =
+            new Date(
+              `${second.service_date}T00:00:00`
+            ) -
+            new Date(
+              `${first.service_date}T00:00:00`
+            )
+
+          if (dateDifference !== 0) {
+            return dateDifference
+          }
+
+          return String(second.id).localeCompare(
+            String(first.id)
+          )
+        })
     )
+
+    if (onVisitUpdated) {
+      onVisitUpdated(updatedVisit)
+    }
 
     setEditingVisit(null)
   }
