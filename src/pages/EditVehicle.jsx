@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import { validateInspection } from '../lib/vehicleInspection'
 
 function createFormFromVehicle(vehicle) {
   return {
@@ -9,7 +10,8 @@ function createFormFromVehicle(vehicle) {
     make: vehicle.make || '',
     model: vehicle.model || '',
     year: vehicle.year || '',
-    vin: vehicle.vin || '',
+    inspectionType: vehicle.inspection_type || '',
+    inspectionExpiry: vehicle.inspection_expiry_date || '',
     notes: vehicle.notes || '',
   }
 }
@@ -86,12 +88,8 @@ export default function EditVehicle({
       }
     }
 
-    if (
-      form.vin.trim() &&
-      form.vin.trim().length !== 17
-    ) {
-      return 'A VIN should contain exactly 17 characters.'
-    }
+    const inspectionError = validateInspection(form.inspectionType, form.inspectionExpiry)
+    if (inspectionError) return inspectionError
 
     return ''
   }
@@ -126,7 +124,8 @@ export default function EditVehicle({
       make: form.make.trim() || null,
       model: form.model.trim() || null,
       year: form.year ? Number(form.year) : null,
-      vin: form.vin.trim().toUpperCase() || null,
+      inspection_type: form.inspectionType || null,
+      inspection_expiry_date: form.inspectionExpiry || null,
       notes: form.notes.trim() || null,
     }
 
@@ -406,35 +405,35 @@ export default function EditVehicle({
               </small>
             </div>
 
-            <div className="edit-vehicle-field edit-vehicle-field-full">
-              <label htmlFor="edit-vehicle-vin">
-                Vehicle Identification Number
-              </label>
+            <div className="edit-vehicle-field">
+                <label htmlFor="edit-vehicle-inspection-type">NCT / CVRT</label>
+                <select
+                  id="edit-vehicle-inspection-type"
+                  value={form.inspectionType}
+                  onChange={(event) => {
+                    updateField('inspectionType', event.target.value)
+                    if (!event.target.value) updateField('inspectionExpiry', '')
+                  }}
+                  disabled={saving}
+                >
+                  <option value="">Not recorded</option>
+                  <option value="NCT">NCT</option>
+                  <option value="CVRT">CVRT</option>
+                </select>
+              </div>
 
-              <input
-                id="edit-vehicle-vin"
-                className="edit-vehicle-vin-input"
-                type="text"
-                autoComplete="off"
-                spellCheck="false"
-                maxLength="17"
-                placeholder="17-character VIN"
-                value={form.vin}
-                onChange={(event) =>
-                  updateField(
-                    'vin',
-                    event.target.value
-                      .toUpperCase()
-                      .replace(/[^A-Z0-9]/g, '')
-                  )
-                }
-                disabled={saving}
-              />
-
-              <small>
-                {form.vin.length}/17 characters
-              </small>
-            </div>
+              <div className="edit-vehicle-field">
+                <label htmlFor="edit-vehicle-inspection-expiry">
+                  {form.inspectionType || 'NCT / CVRT'} expiry date
+                </label>
+                <input
+                  id="edit-vehicle-inspection-expiry"
+                  type="date"
+                  value={form.inspectionExpiry}
+                  onChange={(event) => updateField('inspectionExpiry', event.target.value)}
+                  disabled={saving || !form.inspectionType}
+                />
+              </div>
           </div>
         </section>
 
