@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { supabase } from '../lib/supabase'
+import { syncReminderFromVisit } from '../lib/serviceReminderSync'
 
 export default function EditServiceVisit({
   visit,
@@ -66,6 +67,12 @@ export default function EditServiceVisit({
       return
     }
 
+    if (saving) return
+    if (nextServiceDueMileage !== '' && nextServiceDueMileage != null && (!Number.isFinite(Number(nextServiceDueMileage)) || Number(nextServiceDueMileage) < 0)) {
+      alert('Enter a valid non-negative next-service mileage.')
+      return
+    }
+
     setSaving(true)
 
     const { data, error } = await supabase
@@ -88,7 +95,7 @@ export default function EditServiceVisit({
           nextServiceDueDate || null,
 
         next_service_due_mileage:
-          nextServiceDueMileage
+          nextServiceDueMileage !== '' && nextServiceDueMileage != null
             ? Number(nextServiceDueMileage)
             : null,
 
@@ -99,20 +106,28 @@ export default function EditServiceVisit({
       .select()
       .single()
 
-    setSaving(false)
-
     if (error) {
+      setSaving(false)
       alert(
         `Unable to update service visit: ${error.message}`
       )
       return
     }
 
+    try {
+      await syncReminderFromVisit(supabase, data)
+    } catch (syncError) {
+      alert(`Service visit saved, but its reminder could not be synchronised: ${syncError.message}. Save again to retry.`)
+      return
+    } finally {
+      setSaving(false)
+    }
+
     if (onSaved) {
       onSaved(data)
     }
 
-    alert('Service visit updated successfully.')
+    alert('Service visit and linked reminder updated successfully.')
   }
 
   return (
