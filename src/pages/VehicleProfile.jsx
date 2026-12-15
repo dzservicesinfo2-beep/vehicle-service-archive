@@ -29,6 +29,7 @@ export default function VehicleProfile({
   onVehicleDeleted,
   onVehicleUpdated,
   canDeleteVehicle = false,
+  initiallyEditing = false,
 }) {
   const [newVisit, setNewVisit] = useState(null)
   const [newPhoto, setNewPhoto] = useState(null)
@@ -36,7 +37,7 @@ export default function VehicleProfile({
     useState(0)
 
   const [showEditVehicle, setShowEditVehicle] =
-    useState(false)
+    useState(initiallyEditing)
 
   const [
     showNewServiceVisit,
