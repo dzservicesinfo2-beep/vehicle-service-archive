@@ -30,82 +30,103 @@ function App() {
     }
 
     let active = true
+    let currentUserId = null
+    let requestVersion = 0
+    let receivedAuthEvent = false
+    let pendingProfileTimer = null
 
-    async function loadProfile(authUserId) {
-      if (!active) return
-
-      setLoadingProfile(true)
-
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('auth_user_id', authUserId)
-        .eq('active', true)
-        .single()
-
-      if (!active) return
-
-      if (error) {
-        setProfile(null)
-        setLoadingProfile(false)
-        return
+    function cancelPendingProfile() {
+      if (pendingProfileTimer !== null) {
+        window.clearTimeout(pendingProfileTimer)
+        pendingProfileTimer = null
       }
-
-      setProfile(data)
-      setLoadingProfile(false)
     }
 
-    async function loadSessionAndProfile() {
-      const { data, error } =
-        await supabase.auth.getSession()
+    async function loadProfile(authUserId, version) {
+      if (!active || version !== requestVersion) return
 
+      try {
+        const { data, error } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('auth_user_id', authUserId)
+          .eq('active', true)
+          .single()
+
+        if (!active || version !== requestVersion || currentUserId !== authUserId) return
+
+        setProfile(error ? null : data)
+      } catch {
+        if (!active || version !== requestVersion || currentUserId !== authUserId) return
+        setProfile(null)
+      } finally {
+        if (active && version === requestVersion && currentUserId === authUserId) {
+          setLoadingProfile(false)
+        }
+      }
+    }
+
+    function applySession(currentSession) {
       if (!active) return
 
-      if (error) {
-        setSession(null)
-        setProfile(null)
-        setLoadingProfile(false)
-        return
-      }
-
-      const currentSession = data.session
-
+      const nextUserId = currentSession?.user?.id || null
+      const accountChanged = currentUserId !== nextUserId
+      currentUserId = nextUserId
       setSession(currentSession)
 
-      if (!currentSession) {
+      cancelPendingProfile()
+      const version = ++requestVersion
+
+      if (!nextUserId) {
         setProfile(null)
+        setEmployeePage('dashboard')
         setLoadingProfile(false)
         return
       }
 
-      await loadProfile(currentSession.user.id)
-    }
+      // Only a new account should replace the mounted workspace with a
+      // loading screen. Supabase can emit SIGNED_IN again on browser focus.
+      // Refresh the same account's permissions in the background so filters,
+      // open vehicles, edit forms and scroll position are not reset.
+      if (accountChanged) {
+        setProfile(null)
+        setEmployeePage('dashboard')
+        setLoadingProfile(true)
+      }
 
-    loadSessionAndProfile()
+      // Do not call another Supabase API directly inside its auth callback.
+      pendingProfileTimer = window.setTimeout(() => {
+        pendingProfileTimer = null
+        loadProfile(nextUserId, version)
+      }, 0)
+    }
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(
       (_event, currentSession) => {
         if (!active) return
-
-        setSession(currentSession)
-
-        if (!currentSession) {
-          setProfile(null)
-          setEmployeePage('dashboard')
-          setLoadingProfile(false)
-          return
-        }
-
-        setTimeout(() => {
-          loadProfile(currentSession.user.id)
-        }, 0)
+        receivedAuthEvent = true
+        applySession(currentSession)
       }
     )
 
+    async function loadInitialSession() {
+      try {
+        const { data, error } = await supabase.auth.getSession()
+        if (!active || receivedAuthEvent) return
+        applySession(error ? null : data.session)
+      } catch {
+        if (active && !receivedAuthEvent) applySession(null)
+      }
+    }
+
+    loadInitialSession()
+
     return () => {
       active = false
+      requestVersion += 1
+      cancelPendingProfile()
       subscription.unsubscribe()
     }
   }, [isResetPasswordPage])
@@ -128,7 +149,7 @@ function App() {
     )
   }
 
-  if (!profile) {
+  if (!profile || profile.auth_user_id !== session.user.id) {
     return (
       <main className="login-page">
         <div className="login-card">
