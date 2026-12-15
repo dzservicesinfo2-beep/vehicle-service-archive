@@ -5,6 +5,7 @@ import {
   useState,
 } from 'react'
 import { supabase } from '../lib/supabase'
+import { buildReminderRecords } from '../lib/serviceReminderStatus'
 import ConfirmDialog from '../components/ConfirmDialog'
 import StatusMessage from '../components/StatusMessage'
 
@@ -36,48 +37,16 @@ function formatMileage(value, unit) {
   )} ${unit || 'KM'}`
 }
 
-function isOverdue(dueDate) {
-  if (!dueDate) {
-    return false
-  }
-
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-
-  const reminderDate = new Date(
-    `${dueDate}T00:00:00`
-  )
-
-  return reminderDate < today
-}
-
-function daysUntilDue(dueDate) {
-  if (!dueDate) {
-    return null
-  }
-
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-
-  const reminderDate = new Date(
-    `${dueDate}T00:00:00`
-  )
-
-  return Math.round(
-    (reminderDate - today) /
-      (1000 * 60 * 60 * 24)
-  )
-}
-
 export default function ServiceReminders({
   backToDashboard,
   openVehicleSearch,
 }) {
   const [reminders, setReminders] = useState([])
   const [vehicles, setVehicles] = useState([])
+  const [visits, setVisits] = useState([])
   const [searchText, setSearchText] = useState('')
   const [statusFilter, setStatusFilter] =
-    useState('Open')
+    useState('Due')
 
   const [editingReminder, setEditingReminder] =
     useState(null)
@@ -113,7 +82,7 @@ export default function ServiceReminders({
     setLoading(true)
     setErrorMessage('')
 
-    const [remindersResult, vehiclesResult] =
+    const [remindersResult, vehiclesResult, visitsResult] =
       await Promise.all([
         supabase
           .from('service_reminders')
@@ -142,6 +111,12 @@ export default function ServiceReminders({
           .order('registration', {
             ascending: true,
           }),
+
+        supabase
+          .from('service_visits')
+          .select('id, registration, service_date, job_status, mileage, mileage_unit, repairs_report, completion_summary, repair_parts, next_service_due_date, next_service_due_mileage')
+          .order('service_date', { ascending: false })
+          .order('id', { ascending: false }),
       ])
 
     if (remindersResult.error) {
@@ -160,6 +135,15 @@ export default function ServiceReminders({
       return
     }
 
+    if (visitsResult.error) {
+      setErrorMessage(`Unable to verify service history: ${visitsResult.error.message}`)
+      setReminders([])
+      setVisits([])
+      setLoading(false)
+      return
+    }
+
+    setVisits(visitsResult.data || [])
     setReminders(remindersResult.data || [])
     setVehicles(vehiclesResult.data || [])
     setLoading(false)
@@ -170,28 +154,12 @@ export default function ServiceReminders({
   }, [loadReminders])
 
   const reminderRecords = useMemo(() => {
-    return reminders.map((reminder) => {
-      const vehicle =
-        vehicles.find(
-          (currentVehicle) =>
-            currentVehicle.registration ===
-            reminder.registration
-        ) || null
-
-      const daysRemaining = daysUntilDue(
-        reminder.due_date
-      )
-
-      return {
-        ...reminder,
-        vehicle,
-        overdue:
-          reminder.status === 'Open' &&
-          isOverdue(reminder.due_date),
-        daysRemaining,
-      }
-    })
-  }, [reminders, vehicles])
+    const vehicleMap = new Map(vehicles.map(vehicle => [vehicle.registration, vehicle]))
+    return buildReminderRecords(reminders, visits).map(reminder => ({
+      ...reminder,
+      vehicle: vehicleMap.get(reminder.registration) || null,
+    }))
+  }, [reminders, vehicles, visits])
 
   const filteredReminders = useMemo(() => {
     const search = searchText
@@ -199,12 +167,9 @@ export default function ServiceReminders({
       .toLowerCase()
 
     return reminderRecords.filter((reminder) => {
-      if (
-        statusFilter !== 'All' &&
-        reminder.status !== statusFilter
-      ) {
-        return false
-      }
+      if (statusFilter === 'Due' && !reminder.dueNow) return false
+      if (statusFilter === 'History' && !['Completed', 'Superseded'].includes(reminder.reminderState)) return false
+      if (!['All', 'Due', 'History'].includes(statusFilter) && reminder.reminderState !== statusFilter) return false
 
       if (!search) {
         return true
@@ -233,38 +198,14 @@ export default function ServiceReminders({
   ])
 
   const reminderCounts = useMemo(() => {
-    return reminderRecords.reduce(
-      (counts, reminder) => {
-        if (reminder.status === 'Open') {
-          counts.open += 1
-        }
-
-        if (reminder.status === 'Completed') {
-          counts.completed += 1
-        }
-
-        if (reminder.overdue) {
-          counts.overdue += 1
-        }
-
-        if (
-          reminder.status === 'Open' &&
-          reminder.daysRemaining !== null &&
-          reminder.daysRemaining >= 0 &&
-          reminder.daysRemaining <= 7
-        ) {
-          counts.nextSevenDays += 1
-        }
-
-        return counts
-      },
-      {
-        open: 0,
-        overdue: 0,
-        nextSevenDays: 0,
-        completed: 0,
-      }
-    )
+    return reminderRecords.reduce((counts, reminder) => {
+      if (reminder.dueNow) counts.due += 1
+      if (reminder.overdue) counts.overdue += 1
+      if (reminder.reminderState === 'Upcoming' && reminder.daysRemaining !== null && reminder.daysRemaining <= 7) counts.nextSevenDays += 1
+      if (reminder.reminderState === 'Review') counts.review += 1
+      if (['Completed', 'Superseded'].includes(reminder.reminderState)) counts.completed += 1
+      return counts
+    }, { due: 0, overdue: 0, nextSevenDays: 0, completed: 0, review: 0 })
   }, [reminderRecords])
 
   function clearMessages() {
@@ -542,8 +483,7 @@ export default function ServiceReminders({
             <h2>Service Reminders</h2>
 
             <p>
-              Review, edit, complete and remove service
-              reminders from one place.
+              Only oil services due by date or recorded mileage appear by default. Future schedules and records requiring review are available separately.
             </p>
           </div>
 
@@ -698,11 +638,11 @@ export default function ServiceReminders({
 
         <section className="service-reminder-stats">
           <article>
-            <span>Open</span>
+            <span>Due Now</span>
             <strong>
               {loading
                 ? '—'
-                : reminderCounts.open}
+                : reminderCounts.due}
             </strong>
           </article>
 
@@ -725,7 +665,7 @@ export default function ServiceReminders({
           </article>
 
           <article>
-            <span>Completed</span>
+            <span>History</span>
             <strong>
               {loading
                 ? '—'
@@ -766,17 +706,11 @@ export default function ServiceReminders({
                   )
                 }
               >
-                <option value="Open">
-                  Open
-                </option>
-
-                <option value="Completed">
-                  Completed
-                </option>
-
-                <option value="All">
-                  All
-                </option>
+                <option value="Due">Due / Overdue</option>
+                <option value="Upcoming">Upcoming</option>
+                <option value="Review">Needs Review ({reminderCounts.review})</option>
+                <option value="History">Completed / Superseded</option>
+                <option value="All">All Records</option>
               </select>
             </div>
           </div>
@@ -790,7 +724,7 @@ export default function ServiceReminders({
           {!loading &&
             filteredReminders.length === 0 && (
               <div className="service-reminders-empty">
-                No reminders match the current search.
+                {statusFilter === 'Due' && !searchText.trim() ? 'No oil services currently due on recorded information.' : 'No reminders match the current search.'}
               </div>
             )}
 
@@ -818,20 +752,14 @@ export default function ServiceReminders({
 
                         <span
                           className={
-                            reminder.status ===
-                            'Completed'
+                            ['Completed', 'Superseded'].includes(reminder.reminderState)
                               ? 'service-reminder-status completed'
                               : reminder.overdue
                                 ? 'service-reminder-status overdue'
                                 : 'service-reminder-status open'
                           }
                         >
-                          {reminder.status ===
-                          'Completed'
-                            ? 'Completed'
-                            : reminder.overdue
-                              ? 'Overdue'
-                              : 'Open'}
+                          {reminder.reminderState}
                         </span>
                       </div>
 
@@ -886,18 +814,18 @@ export default function ServiceReminders({
                           <span>Timing</span>
 
                           <strong>
-                            {reminder.daysRemaining === null
-                              ? 'Date not set'
-                              : reminder.daysRemaining < 0
-                                ? `${Math.abs(
-                                    reminder.daysRemaining
-                                  )} days overdue`
-                                : reminder.daysRemaining === 0
-                                  ? 'Due today'
-                                  : `${reminder.daysRemaining} days remaining`}
+                            {reminder.reason}
                           </strong>
                         </div>
                       </div>
+
+                      {reminder.kmRemaining !== null && (
+                        <p className="service-reminder-notes">
+                          {reminder.kmRemaining < 0
+                            ? `${Math.round(Math.abs(reminder.kmRemaining)).toLocaleString('en-IE')} km past recorded target`
+                            : `${Math.round(reminder.kmRemaining).toLocaleString('en-IE')} km remaining from latest recorded mileage`}
+                        </p>
+                      )}
 
                       {reminder.notes && (
                         <p className="service-reminder-notes">
