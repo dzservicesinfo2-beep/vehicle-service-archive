@@ -5,6 +5,7 @@ import {
   useState,
 } from 'react'
 import { supabase } from '../lib/supabase'
+import { syncVisitFromReminder } from '../lib/serviceReminderSync'
 import { buildReminderRecords } from '../lib/serviceReminderStatus'
 import ConfirmDialog from '../components/ConfirmDialog'
 import StatusMessage from '../components/StatusMessage'
@@ -326,86 +327,38 @@ export default function ServiceReminders({
 
     clearMessages()
 
-    if (!editDueDate && !editDueMileage) {
+    if (!editDueDate && (editDueMileage === '' || editDueMileage == null)) {
       setErrorMessage(
         'Enter a due date, due mileage or both.'
       )
       return
     }
 
+    if (editDueMileage !== '' && editDueMileage != null && (!Number.isFinite(Number(editDueMileage)) || Number(editDueMileage) < 0)) {
+      setErrorMessage('Enter a valid non-negative due mileage.')
+      return
+    }
+
     setSavingReminder(true)
 
-    let duplicateQuery = supabase
-      .from('service_reminders')
-      .select('id')
-      .eq('registration', editingReminder.registration)
-      .eq('status', 'Open')
-      .neq('id', editingReminder.id)
-
-    duplicateQuery = editDueDate
-      ? duplicateQuery.eq('due_date', editDueDate)
-      : duplicateQuery.is('due_date', null)
-
-    duplicateQuery = editDueMileage
-      ? duplicateQuery.eq(
-          'due_mileage',
-          Number(editDueMileage)
-        )
-      : duplicateQuery.is('due_mileage', null)
-
-    const {
-      data: duplicateReminder,
-      error: duplicateError,
-    } = await duplicateQuery.limit(1).maybeSingle()
-
-    if (duplicateError) {
-      setSavingReminder(false)
-      setErrorMessage(
-        `Unable to check for duplicate reminders: ${duplicateError.message}`
-      )
-      return
-    }
-
-    if (duplicateReminder) {
-      setSavingReminder(false)
-      setErrorMessage(
-        'An identical open reminder already exists for this vehicle.'
-      )
-      return
-    }
-
-    const { error } = await supabase
-      .from('service_reminders')
-      .update({
-        due_date:
-          editDueDate || null,
-
-        due_mileage:
-          editDueMileage
-            ? Number(editDueMileage)
-            : null,
-
-        due_mileage_unit:
-          editMileageUnit,
-
-        notes:
-          editNotes.trim() || null,
+    try {
+      await syncVisitFromReminder(supabase, editingReminder, {
+        due_date: editDueDate || null,
+        due_mileage: editDueMileage !== '' && editDueMileage != null ? Number(editDueMileage) : null,
+        due_mileage_unit: editMileageUnit,
+        notes: editNotes.trim() || null,
       })
-      .eq('id', editingReminder.id)
-
-    setSavingReminder(false)
-
-    if (error) {
-      setErrorMessage(
-        `Unable to update reminder: ${error.message}`
-      )
+    } catch (error) {
+      setErrorMessage(error.message || 'Unable to synchronise the service reminder.')
       return
+    } finally {
+      setSavingReminder(false)
     }
 
     setEditingReminder(null)
 
     setSuccessMessage(
-      `Reminder for ${editingReminder.registration} was updated.`
+      `Reminder and linked service visit for ${editingReminder.registration} were updated.`
     )
 
     await loadReminders()
