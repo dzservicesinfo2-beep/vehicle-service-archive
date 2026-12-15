@@ -6,7 +6,8 @@ import {
 } from 'react'
 import { supabase } from '../lib/supabase'
 import { syncVisitFromReminder } from '../lib/serviceReminderSync'
-import { buildReminderRecords } from '../lib/serviceReminderStatus'
+import { REMINDER_TYPES, buildCentreRecords, countCentreRecords, filterCentreRecords, countdownLabel, withinThirtyDays, localReminderDate } from '../lib/reminderCentre'
+import { validateInspection } from '../lib/vehicleInspection'
 import ConfirmDialog from '../components/ConfirmDialog'
 import StatusMessage from '../components/StatusMessage'
 import VehicleProfile from './VehicleProfile'
@@ -39,28 +40,6 @@ function formatMileage(value, unit) {
   )} ${unit || 'KM'}`
 }
 
-function eligibleForUpcomingReminder(vehicle) {
-  const name = String(vehicle?.customer_name ?? '').trim()
-  const nameKey = name.toLowerCase().replace(/[\s._/-]+/g, '')
-  const email = String(vehicle?.email ?? '').trim()
-  const phone = String(vehicle?.phone ?? '').trim()
-  const phoneDigits = phone.replace(/\D/g, '')
-  const placeholderNames = new Set([
-    'unknown', 'unkown', 'unknow', 'notknown', 'na', 'none', 'null',
-    'notprovided', 'notrecorded', 'notset', 'tbc', 'tbd', 'customer', 'unnamed',
-  ])
-  return (
-    /\p{L}/u.test(name) &&
-    !placeholderNames.has(nameKey) &&
-    !/^(?:unknown|unkown|unknow)\b/i.test(name) &&
-    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) &&
-    /^[+\d\s().-]+$/.test(phone) &&
-    phoneDigits.length >= 7 &&
-    phoneDigits.length <= 15 &&
-    !/^(\d)\1+$/.test(phoneDigits)
-  )
-}
-
 export default function ServiceReminders({
   backToDashboard,
   openVehicleSearch,
@@ -71,6 +50,8 @@ export default function ServiceReminders({
   const [searchText, setSearchText] = useState('')
   const [statusFilter, setStatusFilter] =
     useState('Due')
+  const [kindFilter, setKindFilter] = useState('All')
+  const [today, setToday] = useState(localReminderDate)
 
   const [editingReminder, setEditingReminder] =
     useState(null)
@@ -131,7 +112,9 @@ export default function ServiceReminders({
               phone,
               make,
               model,
-              year
+              year,
+              inspection_type,
+              inspection_expiry_date
             `
           )
           .order('registration', {
@@ -180,6 +163,16 @@ export default function ServiceReminders({
   }, [loadReminders])
 
   useEffect(() => {
+    const refreshDate = () => setToday(localReminderDate())
+    const timer = window.setInterval(refreshDate, 60000)
+    window.addEventListener('focus', refreshDate)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refreshDate)
+    }
+  }, [])
+
+  useEffect(() => {
     if (selectedVehicle) {
       window.scrollTo(0, 0)
     } else if (editingReminder) {
@@ -190,61 +183,20 @@ export default function ServiceReminders({
     }
   }, [selectedVehicle?.registration, editingReminder])
 
-  const reminderRecords = useMemo(() => {
-    const vehicleMap = new Map(vehicles.map(vehicle => [vehicle.registration, vehicle]))
-    return buildReminderRecords(reminders, visits).map(reminder => ({
-      ...reminder,
-      vehicle: vehicleMap.get(reminder.registration) || null,
-    }))
-  }, [reminders, vehicles, visits])
+  const reminderRecords = useMemo(
+    () => buildCentreRecords(vehicles, reminders, visits, today),
+    [reminders, vehicles, visits, today]
+  )
 
-  const filteredReminders = useMemo(() => {
-    const search = searchText
-      .trim()
-      .toLowerCase()
+  const reminderCounts = useMemo(
+    () => countCentreRecords(reminderRecords.filter(r => kindFilter === 'All' || r.kind === kindFilter)),
+    [reminderRecords, kindFilter]
+  )
 
-    return reminderRecords.filter((reminder) => {
-      if (statusFilter === 'Upcoming' && !eligibleForUpcomingReminder(reminder.vehicle)) return false
-      if (statusFilter === 'Due' && !reminder.dueNow) return false
-      if (statusFilter === 'History' && !['Completed', 'Superseded'].includes(reminder.reminderState)) return false
-      if (!['All', 'Due', 'History'].includes(statusFilter) && reminder.reminderState !== statusFilter) return false
-
-      if (!search) {
-        return true
-      }
-
-      const searchableText = [
-        reminder.registration,
-        reminder.reminder_type,
-        reminder.notes,
-        reminder.vehicle?.customer_name,
-        reminder.vehicle?.email,
-        reminder.vehicle?.phone,
-        reminder.vehicle?.make,
-        reminder.vehicle?.model,
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase()
-
-      return searchableText.includes(search)
-    })
-  }, [
-    reminderRecords,
-    searchText,
-    statusFilter,
-  ])
-
-  const reminderCounts = useMemo(() => {
-    return reminderRecords.reduce((counts, reminder) => {
-      if (reminder.dueNow) counts.due += 1
-      if (reminder.overdue) counts.overdue += 1
-      if (reminder.reminderState === 'Upcoming' && eligibleForUpcomingReminder(reminder.vehicle) && reminder.daysRemaining !== null && reminder.daysRemaining <= 7) counts.nextSevenDays += 1
-      if (reminder.reminderState === 'Review') counts.review += 1
-      if (['Completed', 'Superseded'].includes(reminder.reminderState)) counts.completed += 1
-      return counts
-    }, { due: 0, overdue: 0, nextSevenDays: 0, completed: 0, review: 0 })
-  }, [reminderRecords])
+  const filteredReminders = useMemo(
+    () => filterCentreRecords(reminderRecords, { kind: kindFilter, status: statusFilter, search: searchText }),
+    [reminderRecords, kindFilter, statusFilter, searchText]
+  )
 
   function clearMessages() {
     setErrorMessage('')
@@ -327,6 +279,33 @@ export default function ServiceReminders({
 
     clearMessages()
 
+    if (editingReminder.source === 'vehicle-expiry') {
+      const validation = validateInspection(editingReminder.kind, editDueDate)
+      if (!editDueDate || validation) {
+        setErrorMessage(validation || 'Enter the actual new expiry date from the vehicle’s test certificate.')
+        return
+      }
+      setSavingReminder(true)
+      try {
+        const { error } = await supabase.from('vehicles')
+          .update({ inspection_expiry_date: editDueDate })
+          .eq('registration', editingReminder.registration)
+          .eq('inspection_type', editingReminder.kind)
+          .eq('inspection_expiry_date', editingReminder.due_date)
+          .select('registration').single()
+        if (error) throw error
+      } catch (error) {
+        setErrorMessage('Unable to update expiry: ' + (error.message || 'The vehicle record may have changed; reload and try again.'))
+        return
+      } finally {
+        setSavingReminder(false)
+      }
+      setEditingReminder(null)
+      setSuccessMessage(`${editingReminder.kind} expiry updated for ${editingReminder.registration}.`)
+      await loadReminders()
+      return
+    }
+
     if (!editDueDate && (editDueMileage === '' || editDueMileage == null)) {
       setErrorMessage(
         'Enter a due date, due mileage or both.'
@@ -365,6 +344,7 @@ export default function ServiceReminders({
   }
 
   async function completeReminder(reminder) {
+    if (reminder.source !== 'service') return
     clearMessages()
     setProcessingReminderId(reminder.id)
 
@@ -393,6 +373,7 @@ export default function ServiceReminders({
   }
 
   async function reopenReminder(reminder) {
+    if (reminder.source !== 'service') return
     clearMessages()
     setProcessingReminderId(reminder.id)
 
@@ -421,6 +402,7 @@ export default function ServiceReminders({
   }
 
   function deleteReminder(reminder) {
+    if (reminder.source !== 'service') return
     clearMessages()
     setPendingDeleteReminder(reminder)
   }
@@ -428,7 +410,7 @@ export default function ServiceReminders({
   async function confirmDeleteReminder() {
     const reminder = pendingDeleteReminder
 
-    if (!reminder || processingReminderId) {
+    if (!reminder || reminder.source !== 'service' || processingReminderId) {
       return
     }
 
@@ -515,7 +497,7 @@ export default function ServiceReminders({
               DZ Services Workshop Management
             </span>
 
-            <h1>Service Reminder Centre</h1>
+            <h1>Reminder Centre</h1>
           </div>
 
           <button
@@ -534,10 +516,10 @@ export default function ServiceReminders({
               Workshop Follow-up
             </span>
 
-            <h2>Service Reminders</h2>
+            <h2>Manage Vehicle Reminders</h2>
 
             <p>
-              Only oil services due by date or recorded mileage appear by default. Upcoming shows vehicles with a recorded customer name, valid phone number and email. Other records remain available in All Records.
+              Oil changes and vehicle test expiries in one place. Only vehicles with a usable phone number or email appear; a customer name is not required.
             </p>
           </div>
 
@@ -569,7 +551,7 @@ export default function ServiceReminders({
             <div className="service-reminder-edit-heading">
               <div>
                 <span className="service-reminders-eyebrow">
-                  Edit Reminder
+                  Edit {editingReminder.kind} Reminder
                 </span>
 
                 <h2>
@@ -592,7 +574,7 @@ export default function ServiceReminders({
             >
               <div>
                 <label htmlFor="reminder-due-date">
-                  Due Date
+                  {editingReminder.source === 'vehicle-expiry' ? 'Actual expiry date' : 'Due Date'}
                 </label>
 
                 <input
@@ -608,6 +590,8 @@ export default function ServiceReminders({
                 />
               </div>
 
+              {editingReminder.source === 'service' && (
+                <>
               <div>
                 <label htmlFor="reminder-mileage">
                   Due Mileage
@@ -666,6 +650,15 @@ export default function ServiceReminders({
                 />
               </div>
 
+                </>
+              )}
+
+              {editingReminder.source === 'vehicle-expiry' && (
+                <p className="service-reminder-edit-notes">
+                  Enter the expiry date shown on the actual test certificate. Saving updates the vehicle record and its reminder together.
+                </p>
+              )}
+
               <div className="service-reminder-edit-actions">
                 <button
                   type="button"
@@ -690,45 +683,36 @@ export default function ServiceReminders({
           </section>
         )}
 
-        <section className="service-reminder-stats">
-          <article>
-            <span>Due Now</span>
-            <strong>
-              {loading
-                ? '—'
-                : reminderCounts.due}
-            </strong>
-          </article>
-
-          <article className="attention">
-            <span>Overdue</span>
-            <strong>
-              {loading
-                ? '—'
-                : reminderCounts.overdue}
-            </strong>
-          </article>
-
-          <article>
-            <span>Next 7 Days (Contactable)</span>
-            <strong>
-              {loading
-                ? '—'
-                : reminderCounts.nextSevenDays}
-            </strong>
-          </article>
-
-          <article>
-            <span>History</span>
-            <strong>
-              {loading
-                ? '—'
-                : reminderCounts.completed}
-            </strong>
-          </article>
+        <section className="service-reminder-stats reminder-centre-stats" aria-label="Reminder overview">
+          {[
+            { status: 'Due', label: 'Due / Overdue', count: reminderCounts.due, detail: reminderCounts.overdue + ' overdue · ' + reminderCounts.today + ' due now', tone: 'urgent' },
+            { status: '30', label: 'Due within 30 days', count: reminderCounts.nextThirtyDays, detail: 'Plan bookings in advance', tone: 'soon' },
+            { status: 'Upcoming', label: 'Upcoming', count: reminderCounts.upcoming, detail: 'All future reminders', tone: 'future' },
+            { status: 'Review', label: 'Needs Review', count: reminderCounts.review, detail: 'Check recorded details', tone: 'review' },
+          ].map(item => (
+            <button type="button" key={item.status}
+              className={'reminder-centre-stat ' + item.tone + (statusFilter === item.status ? ' selected' : '')}
+              aria-pressed={statusFilter === item.status}
+              onClick={() => setStatusFilter(item.status)}>
+              <span>{item.label}</span>
+              <strong>{loading ? '—' : item.count}</strong>
+              <small>{item.detail}</small>
+            </button>
+          ))}
         </section>
 
-        <section className="service-reminders-panel">
+        <section className="service-reminders-panel reminder-centre-panel">
+          <div className="reminder-centre-type-filter" aria-label="Reminder type">
+            <span>Reminder type</span>
+            <div className="reminder-centre-type-buttons">
+              {[{ id: 'All', label: 'All types' }, ...REMINDER_TYPES].map(type => (
+                <button type="button" key={type.id}
+                  className={kindFilter === type.id ? 'selected' : ''}
+                  aria-pressed={kindFilter === type.id}
+                  onClick={() => setKindFilter(type.id)}>{type.label}</button>
+              ))}
+            </div>
+          </div>
           <div className="service-reminders-tools">
             <div>
               <label htmlFor="reminder-search">
@@ -738,7 +722,7 @@ export default function ServiceReminders({
               <input
                 id="reminder-search"
                 type="text"
-                placeholder="Registration, customer, email or notes"
+                placeholder="Registration, customer, phone or email"
                 value={searchText}
                 onChange={(event) =>
                   setSearchText(event.target.value)
@@ -761,13 +745,21 @@ export default function ServiceReminders({
                 }
               >
                 <option value="Due">Due / Overdue</option>
-                <option value="Upcoming">Upcoming</option>
+                <option value="30">Due within 30 days</option>
+                <option value="Upcoming">Upcoming (all future)</option>
                 <option value="Review">Needs Review ({reminderCounts.review})</option>
                 <option value="History">Completed / Superseded</option>
-                <option value="All">All Records</option>
+                <option value="All">All contactable records</option>
               </select>
             </div>
           </div>
+
+          {!loading && (
+            <div className="reminder-centre-results">
+              <strong>{filteredReminders.length} {filteredReminders.length === 1 ? 'reminder' : 'reminders'}</strong>
+              <span>Counts are reminders, not unique vehicles.</span>
+            </div>
+          )}
 
           {loading && (
             <div className="service-reminders-empty">
@@ -778,7 +770,7 @@ export default function ServiceReminders({
           {!loading &&
             filteredReminders.length === 0 && (
               <div className="service-reminders-empty">
-                {statusFilter === 'Due' && !searchText.trim() ? 'No oil services currently due on recorded information.' : statusFilter === 'Upcoming' && !searchText.trim() ? 'No upcoming services with complete customer contact details.' : 'No reminders match the current search.'}
+                {statusFilter === 'Due' && !searchText.trim() ? 'No due or overdue reminders for contactable vehicles in this category.' : statusFilter === '30' && !searchText.trim() ? 'No reminders due in the next 30 days for contactable vehicles in this category.' : 'No matching reminders.'}
               </div>
             )}
 
@@ -788,7 +780,7 @@ export default function ServiceReminders({
                 {filteredReminders.map(
                   (reminder) => (
                     <article
-                      key={reminder.id}
+                      key={reminder.recordKey}
                       className={
                         reminder.overdue
                           ? 'service-reminder-card overdue'
@@ -804,6 +796,8 @@ export default function ServiceReminders({
                           </strong>
                         </div>
 
+                        <div className="reminder-centre-card-tags">
+                        <span className={'reminder-centre-kind ' + (reminder.kind === 'Oil Change' ? 'oil' : reminder.kind.toLowerCase())}>{reminder.kind}</span>
                         <span
                           className={
                             ['Completed', 'Superseded'].includes(reminder.reminderState)
@@ -813,9 +807,17 @@ export default function ServiceReminders({
                                 : 'service-reminder-status open'
                           }
                         >
-                          {reminder.reminderState}
+                          {reminder.reminderState === 'Review' ? 'Needs Review' : withinThirtyDays(reminder) ? 'Due within 30 days' : reminder.reminderState}
                         </span>
+                        </div>
                       </div>
+
+                      {countdownLabel(reminder) && (
+                        <div className={'reminder-centre-countdown ' + (reminder.overdue ? 'urgent' : withinThirtyDays(reminder) || reminder.dueNow ? 'soon' : '')}>
+                          <strong>{countdownLabel(reminder)}</strong>
+                          <span>{reminder.source === 'vehicle-expiry' ? 'Test certificate expiry' : 'Scheduled service date'}</span>
+                        </div>
+                      )}
 
                       <div className="service-reminder-details">
                         <div>
@@ -844,7 +846,7 @@ export default function ServiceReminders({
                         </div>
 
                         <div>
-                          <span>Due Date</span>
+                          <span>{reminder.source === 'vehicle-expiry' ? 'Expiry date' : 'Due date'}</span>
 
                           <strong>
                             {formatDate(
@@ -853,7 +855,7 @@ export default function ServiceReminders({
                           </strong>
                         </div>
 
-                        <div>
+                        {reminder.source === 'service' && <div>
                           <span>Due Mileage</span>
 
                           <strong>
@@ -862,7 +864,7 @@ export default function ServiceReminders({
                               reminder.due_mileage_unit
                             )}
                           </strong>
-                        </div>
+                        </div>}
 
                         <div>
                           <span>Timing</span>
@@ -871,6 +873,11 @@ export default function ServiceReminders({
                             {reminder.reason}
                           </strong>
                         </div>
+                      </div>
+
+                      <div className="reminder-centre-contacts">
+                        {reminder.contacts.phone && <span><b>Phone</b> <a href={'tel:' + reminder.contacts.phone.replace(/[^+\d]/g, '')}>{reminder.contacts.phone}</a></span>}
+                        {reminder.contacts.email && <span><b>Email</b> <a href={'mailto:' + reminder.contacts.email}>{reminder.contacts.email}</a></span>}
                       </div>
 
                       {reminder.kmRemaining !== null && (
@@ -901,9 +908,10 @@ export default function ServiceReminders({
                           onClick={() => openEditor(reminder)}
                           disabled={Boolean(openingRegistration || savingReminder || processingReminderId)}
                         >
-                          Edit Reminder
+                          {reminder.source === 'vehicle-expiry' ? 'Update Expiry' : 'Edit Reminder'}
                         </button>
 
+                        {reminder.source === 'service' && <>
                         {reminder.status ===
                         'Open' ? (
                           <button
@@ -957,6 +965,7 @@ export default function ServiceReminders({
                         >
                           Delete
                         </button>
+                        </>}
                       </footer>
                     </article>
                   )

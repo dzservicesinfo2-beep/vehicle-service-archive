@@ -5,7 +5,7 @@ import {
   useState,
 } from 'react'
 import { supabase } from '../lib/supabase'
-import { buildReminderRecords } from '../lib/serviceReminderStatus'
+import { buildCentreRecords, countCentreRecords } from '../lib/reminderCentre'
 
 function formatDate(value) {
   if (!value) {
@@ -123,6 +123,8 @@ export default function Dashboard({
             make,
             model,
             year,
+            inspection_type,
+            inspection_expiry_date,
             created_at
           `
         )
@@ -283,12 +285,8 @@ export default function Dashboard({
   }, [latestVehicleVisits])
 
   const reminderCounts = useMemo(() => {
-    return buildReminderRecords(reminders, visits).reduce((counts, reminder) => {
-      if (reminder.overdue) counts.overdue += 1
-      if (reminder.reminderState === 'Due') counts.today += 1
-      return counts
-    }, { overdue: 0, today: 0 })
-  }, [reminders, visits])
+    return countCentreRecords(buildCentreRecords(vehicles, reminders, visits))
+  }, [vehicles, reminders, visits])
 
   const recentVehicles = vehicles.slice(0, 10)
   const recentCustomers = customers.slice(0, 10)
@@ -790,7 +788,7 @@ export default function Dashboard({
               <h2>Service Reminder Summary</h2>
 
               <p>
-                Oil services due by date or latest recorded mileage.
+                Oil changes and NCT/CVRT expiry reminders for vehicles with a usable phone number or email.
               </p>
             </div>
 
@@ -802,7 +800,7 @@ export default function Dashboard({
 
           <div className="dashboard-reminder-summary-grid">
             <article>
-              <span>Due Today</span>
+              <span>Due Now</span>
 
               <strong>
                 {loading
@@ -819,6 +817,10 @@ export default function Dashboard({
                   ? '—'
                   : reminderCounts.overdue}
               </strong>
+            </article>
+            <article>
+              <span>Due within 30 days</span>
+              <strong>{loading ? '—' : reminderCounts.nextThirtyDays}</strong>
             </article>
           </div>
 
