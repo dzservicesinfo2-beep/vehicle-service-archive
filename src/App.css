@@ -6701,3 +6701,55 @@ button:disabled {
 .dashboard-error-message {
   overflow-wrap: anywhere;
 }
+/* Unified reminder centre: reusable cards for every reminder type. */
+.reminder-centre-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.reminder-centre-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+  padding: 18px 20px;
+  border: 1px solid #dce3ed;
+  border-radius: 12px;
+  background: #fff;
+  color: #172b4d;
+  text-align: left;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, .04);
+  cursor: pointer;
+}
+.reminder-centre-stat:hover { background: #f7faff; border-color: #9cb6db; }
+.reminder-centre-stat.selected { border-color: #1d5eaa; box-shadow: inset 0 0 0 1px #1d5eaa; background: #f2f7ff; }
+.reminder-centre-stat span { font-size: .92rem; font-weight: 650; color: #475569; }
+.reminder-centre-stat strong { font-size: 2rem; line-height: 1.15; font-weight: 750; color: #15325b; }
+.reminder-centre-stat small { font-size: .78rem; font-weight: 500; color: #64748b; line-height: 1.35; }
+.reminder-centre-stat.urgent strong { color: #b42318; }
+.reminder-centre-stat.soon strong { color: #946200; }
+.reminder-centre-type-filter { display: grid; gap: 10px; padding-bottom: 18px; border-bottom: 1px solid #e4e9f1; margin-bottom: 18px; }
+.reminder-centre-type-filter > span { font-weight: 650; color: #334155; font-size: .9rem; }
+.reminder-centre-type-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.reminder-centre-type-buttons button { padding: 9px 16px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; color: #334155; font-weight: 650; }
+.reminder-centre-type-buttons button:hover { background: #f0f5ff; }
+.reminder-centre-type-buttons button.selected { background: #173c70; color: #fff; border-color: #173c70; }
+.reminder-centre-results { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; color: #64748b; font-size: .85rem; margin: 15px 0 10px; }
+.reminder-centre-results strong { color: #243b60; }
+.reminder-centre-card-tags { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 7px; }
+.service-reminder-card-top .reminder-centre-kind { display: inline-flex; border-radius: 6px; padding: 6px 10px; font-size: .78rem; font-weight: 750; letter-spacing: 0; text-transform: none; background: #e8eef8; color: #1b4276; white-space: nowrap; }
+.service-reminder-card-top .reminder-centre-kind.nct { background: #e7f2ef; color: #17604b; }
+.service-reminder-card-top .reminder-centre-kind.cvrt { background: #eee9fa; color: #58418c; }
+.reminder-centre-countdown { display: flex; flex-wrap: wrap; align-items: baseline; gap: 7px 12px; margin: 12px 0; padding: 12px 14px; border-radius: 8px; background: #f2f6fc; color: #254c7a; }
+.reminder-centre-countdown strong { font-size: 1.2rem; font-weight: 750; }
+.reminder-centre-countdown span { font-size: .8rem; }
+.reminder-centre-countdown.soon { background: #fff7e5; color: #805300; }
+.reminder-centre-countdown.urgent { background: #fff0ee; color: #a52c23; }
+.reminder-centre-contacts { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 12px 0; color: #475569; font-size: .9rem; overflow-wrap: anywhere; }
+.reminder-centre-contacts span { display: flex; flex-wrap: wrap; gap: 6px; }
+.reminder-centre-contacts b { font-size: .85rem; }
+.reminder-centre-contacts a { color: #174f91; text-decoration: underline; text-underline-offset: 3px; }
+.reminder-centre-type-buttons button:focus-visible, .reminder-centre-stat:focus-visible { outline: 3px solid #6f9bd9; outline-offset: 3px; }
+@media (max-width: 900px) { .reminder-centre-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 500px) { .reminder-centre-stat { padding: 13px; } .reminder-centre-stat strong { font-size: 1.65rem; } .reminder-centre-card-tags { justify-content: flex-start; } }
