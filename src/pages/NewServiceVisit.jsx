@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import { syncReminderFromVisit } from '../lib/serviceReminderSync'
 import StatusMessage from '../components/StatusMessage'
 
 function createEmptyPart() {
@@ -314,75 +315,12 @@ export default function NewServiceVisit({
       }
     }
 
-    let duplicateReminderSkipped = false
+    let reminderSyncError = ''
 
-    if (nextServiceDueDate || nextServiceDueMileage) {
-      let duplicateQuery = supabase
-        .from('service_reminders')
-        .select('id')
-        .eq('registration', vehicle.registration)
-        .eq('status', 'Open')
-
-      duplicateQuery = nextServiceDueDate
-        ? duplicateQuery.eq(
-            'due_date',
-            nextServiceDueDate
-          )
-        : duplicateQuery.is('due_date', null)
-
-      duplicateQuery = nextServiceDueMileage
-        ? duplicateQuery.eq(
-            'due_mileage',
-            Number(nextServiceDueMileage)
-          )
-        : duplicateQuery.is('due_mileage', null)
-
-      const {
-        data: existingReminder,
-        error: duplicateReminderError,
-      } = await duplicateQuery.limit(1).maybeSingle()
-
-      if (duplicateReminderError) {
-        setSaving(false)
-        setErrorMessage(
-          `The service visit was saved, but the reminder could not be checked: ${duplicateReminderError.message}`
-        )
-        return
-      }
-
-      if (existingReminder) {
-        duplicateReminderSkipped = true
-      } else {
-        const { error: reminderError } = await supabase
-          .from('service_reminders')
-          .insert([
-            {
-              registration: vehicle.registration,
-              source_service_visit_id: visit.id,
-              due_date: nextServiceDueDate || null,
-
-              due_mileage: nextServiceDueMileage
-                ? Number(nextServiceDueMileage)
-                : null,
-
-              due_mileage_unit:
-                nextServiceDueMileageUnit,
-
-              reminder_type: 'Service',
-              notes:
-                completionSummary.trim() || null,
-              status: 'Open',
-            },
-          ])
-
-        if (reminderError) {
-          setSaving(false)
-          setErrorMessage(
-            `The service visit was saved, but its reminder could not be saved: ${reminderError.message}`
-          )
-          return
-        }
-      }
+    try {
+      await syncReminderFromVisit(supabase, visit)
+    } catch (error) {
+      reminderSyncError = error.message || 'Unable to synchronise reminder.'
     }
 
     setWorkshopVisitDate(getLocalToday())
@@ -412,11 +350,11 @@ export default function NewServiceVisit({
       onVisitAdded(visit)
     }
 
-    setSuccessMessage(
-      duplicateReminderSkipped
-        ? 'Service visit saved. An identical open reminder already existed, so no duplicate reminder was created.'
-        : 'Service visit saved successfully.'
-    )
+    if (reminderSyncError) {
+      setErrorMessage(`Service visit saved, but reminder synchronisation failed: ${reminderSyncError}. Edit the saved service visit to retry; do not create another visit.`)
+    } else {
+      setSuccessMessage('Service visit saved successfully.')
+    }
   }
 
   return (
