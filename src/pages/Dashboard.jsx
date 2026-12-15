@@ -5,6 +5,7 @@ import {
   useState,
 } from 'react'
 import { supabase } from '../lib/supabase'
+import { buildReminderRecords } from '../lib/serviceReminderStatus'
 
 function formatDate(value) {
   if (!value) {
@@ -40,32 +41,6 @@ function formatMileage(value, unit) {
     : number.toLocaleString('en-IE')
 
   return `${formatted} ${unit || 'KM'}`
-}
-
-function isOverdue(dueDate) {
-  if (!dueDate) {
-    return false
-  }
-
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-
-  const due = new Date(`${dueDate}T00:00:00`)
-
-  return due < today
-}
-
-function isDueToday(dueDate) {
-  if (!dueDate) {
-    return false
-  }
-
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-
-  const due = new Date(`${dueDate}T00:00:00`)
-
-  return due.getTime() === today.getTime()
 }
 
 function isServiceToday(serviceDate) {
@@ -182,7 +157,11 @@ export default function Dashboard({
             technician_name,
             mileage,
             mileage_unit,
-            completion_summary
+            completion_summary,
+            repairs_report,
+            repair_parts,
+            next_service_due_date,
+            next_service_due_mileage
           `
         )
         .order('service_date', {
@@ -195,7 +174,6 @@ export default function Dashboard({
       supabase
         .from('service_reminders')
         .select('*')
-        .eq('status', 'Open')
         .order('due_date', {
           ascending: true,
           nullsFirst: false,
@@ -305,24 +283,12 @@ export default function Dashboard({
   }, [latestVehicleVisits])
 
   const reminderCounts = useMemo(() => {
-    return reminders.reduce(
-      (counts, reminder) => {
-        if (isOverdue(reminder.due_date)) {
-          counts.overdue += 1
-        }
-
-        if (isDueToday(reminder.due_date)) {
-          counts.today += 1
-        }
-
-        return counts
-      },
-      {
-        overdue: 0,
-        today: 0,
-      }
-    )
-  }, [reminders])
+    return buildReminderRecords(reminders, visits).reduce((counts, reminder) => {
+      if (reminder.overdue) counts.overdue += 1
+      if (reminder.reminderState === 'Due') counts.today += 1
+      return counts
+    }, { overdue: 0, today: 0 })
+  }, [reminders, visits])
 
   const recentVehicles = vehicles.slice(0, 10)
   const recentCustomers = customers.slice(0, 10)
@@ -824,7 +790,7 @@ export default function Dashboard({
               <h2>Service Reminder Summary</h2>
 
               <p>
-                Overdue and due-today reminders.
+                Oil services due by date or latest recorded mileage.
               </p>
             </div>
 
