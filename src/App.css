@@ -3455,6 +3455,7 @@
   color: #dc2626;
 }
 
+.new-vehicle-field select,
 .new-vehicle-field input,
 .new-vehicle-field textarea {
   width: 100%;
@@ -3470,6 +3471,7 @@
     background 0.2s ease;
 }
 
+.new-vehicle-field select,
 .new-vehicle-field input {
   min-height: 49px;
   padding: 11px 13px;
@@ -3487,12 +3489,14 @@
   color: #94a3b8;
 }
 
+.new-vehicle-field select:focus,
 .new-vehicle-field input:focus,
 .new-vehicle-field textarea:focus {
   border-color: #2563eb;
   box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.11);
 }
 
+.new-vehicle-field select:disabled,
 .new-vehicle-field input:disabled,
 .new-vehicle-field textarea:disabled {
   cursor: not-allowed;
@@ -3849,6 +3853,7 @@
   color: #dc2626;
 }
 
+.edit-vehicle-field select,
 .edit-vehicle-field input,
 .edit-vehicle-field textarea {
   width: 100%;
@@ -3864,6 +3869,7 @@
     background 0.2s ease;
 }
 
+.edit-vehicle-field select,
 .edit-vehicle-field input {
   min-height: 48px;
   padding: 11px 13px;
@@ -3881,12 +3887,14 @@
   color: #94a3b8;
 }
 
+.edit-vehicle-field select:focus,
 .edit-vehicle-field input:focus,
 .edit-vehicle-field textarea:focus {
   border-color: #2563eb;
   box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.11);
 }
 
+.edit-vehicle-field select:disabled,
 .edit-vehicle-field input:disabled,
 .edit-vehicle-field textarea:disabled {
   cursor: not-allowed;
