@@ -38,6 +38,28 @@ function formatMileage(value, unit) {
   )} ${unit || 'KM'}`
 }
 
+function eligibleForUpcomingReminder(vehicle) {
+  const name = String(vehicle?.customer_name ?? '').trim()
+  const nameKey = name.toLowerCase().replace(/[\s._/-]+/g, '')
+  const email = String(vehicle?.email ?? '').trim()
+  const phone = String(vehicle?.phone ?? '').trim()
+  const phoneDigits = phone.replace(/\D/g, '')
+  const placeholderNames = new Set([
+    'unknown', 'unkown', 'unknow', 'notknown', 'na', 'none', 'null',
+    'notprovided', 'notrecorded', 'notset', 'tbc', 'tbd', 'customer', 'unnamed',
+  ])
+  return (
+    /\p{L}/u.test(name) &&
+    !placeholderNames.has(nameKey) &&
+    !/^(?:unknown|unkown|unknow)\b/i.test(name) &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) &&
+    /^[+\d\s().-]+$/.test(phone) &&
+    phoneDigits.length >= 7 &&
+    phoneDigits.length <= 15 &&
+    !/^(\d)\1+$/.test(phoneDigits)
+  )
+}
+
 export default function ServiceReminders({
   backToDashboard,
   openVehicleSearch,
@@ -181,6 +203,7 @@ export default function ServiceReminders({
       .toLowerCase()
 
     return reminderRecords.filter((reminder) => {
+      if (statusFilter === 'Upcoming' && !eligibleForUpcomingReminder(reminder.vehicle)) return false
       if (statusFilter === 'Due' && !reminder.dueNow) return false
       if (statusFilter === 'History' && !['Completed', 'Superseded'].includes(reminder.reminderState)) return false
       if (!['All', 'Due', 'History'].includes(statusFilter) && reminder.reminderState !== statusFilter) return false
@@ -215,7 +238,7 @@ export default function ServiceReminders({
     return reminderRecords.reduce((counts, reminder) => {
       if (reminder.dueNow) counts.due += 1
       if (reminder.overdue) counts.overdue += 1
-      if (reminder.reminderState === 'Upcoming' && reminder.daysRemaining !== null && reminder.daysRemaining <= 7) counts.nextSevenDays += 1
+      if (reminder.reminderState === 'Upcoming' && eligibleForUpcomingReminder(reminder.vehicle) && reminder.daysRemaining !== null && reminder.daysRemaining <= 7) counts.nextSevenDays += 1
       if (reminder.reminderState === 'Review') counts.review += 1
       if (['Completed', 'Superseded'].includes(reminder.reminderState)) counts.completed += 1
       return counts
@@ -561,7 +584,7 @@ export default function ServiceReminders({
             <h2>Service Reminders</h2>
 
             <p>
-              Only oil services due by date or recorded mileage appear by default. Future schedules and records requiring review are available separately.
+              Only oil services due by date or recorded mileage appear by default. Upcoming shows vehicles with a recorded customer name, valid phone number and email. Other records remain available in All Records.
             </p>
           </div>
 
@@ -734,7 +757,7 @@ export default function ServiceReminders({
           </article>
 
           <article>
-            <span>Next 7 Days</span>
+            <span>Next 7 Days (Contactable)</span>
             <strong>
               {loading
                 ? '—'
@@ -802,7 +825,7 @@ export default function ServiceReminders({
           {!loading &&
             filteredReminders.length === 0 && (
               <div className="service-reminders-empty">
-                {statusFilter === 'Due' && !searchText.trim() ? 'No oil services currently due on recorded information.' : 'No reminders match the current search.'}
+                {statusFilter === 'Due' && !searchText.trim() ? 'No oil services currently due on recorded information.' : statusFilter === 'Upcoming' && !searchText.trim() ? 'No upcoming services with complete customer contact details.' : 'No reminders match the current search.'}
               </div>
             )}
 
