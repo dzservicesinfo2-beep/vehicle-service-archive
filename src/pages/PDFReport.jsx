@@ -1,3 +1,4 @@
+import { inspectionLabel, inspectionDate } from '../lib/vehicleInspection'
 import { useState } from 'react'
 import { jsPDF } from 'jspdf'
 import { supabase } from '../lib/supabase'
@@ -712,8 +713,8 @@ export default function PDFReport({ vehicle }) {
 
       drawInformationField(
         doc,
-        'Vehicle Identification Number',
-        vehicle.vin,
+        inspectionLabel(vehicle),
+        inspectionDate(vehicle),
         PAGE.marginLeft,
         y,
         PAGE.width -
