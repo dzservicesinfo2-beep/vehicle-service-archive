@@ -8,6 +8,7 @@ import { supabase } from '../lib/supabase'
 import { buildReminderRecords } from '../lib/serviceReminderStatus'
 import ConfirmDialog from '../components/ConfirmDialog'
 import StatusMessage from '../components/StatusMessage'
+import VehicleProfile from './VehicleProfile'
 
 function formatDate(value) {
   if (!value) {
@@ -50,6 +51,8 @@ export default function ServiceReminders({
 
   const [editingReminder, setEditingReminder] =
     useState(null)
+  const [selectedVehicle, setSelectedVehicle] = useState(null)
+  const [openingRegistration, setOpeningRegistration] = useState(null)
 
   const [editDueDate, setEditDueDate] =
     useState('')
@@ -153,6 +156,17 @@ export default function ServiceReminders({
     loadReminders()
   }, [loadReminders])
 
+  useEffect(() => {
+    if (selectedVehicle) {
+      window.scrollTo(0, 0)
+    } else if (editingReminder) {
+      document.getElementById('reminder-edit-panel')?.scrollIntoView({
+        block: 'start',
+        behavior: 'smooth',
+      })
+    }
+  }, [selectedVehicle?.registration, editingReminder])
+
   const reminderRecords = useMemo(() => {
     const vehicleMap = new Map(vehicles.map(vehicle => [vehicle.registration, vehicle]))
     return buildReminderRecords(reminders, visits).map(reminder => ({
@@ -211,6 +225,38 @@ export default function ServiceReminders({
   function clearMessages() {
     setErrorMessage('')
     setSuccessMessage('')
+  }
+
+  async function openVehicleEditor(reminder) {
+    if (openingRegistration || savingReminder || processingReminderId) return
+    clearMessages()
+    setOpeningRegistration(reminder.registration)
+    try {
+      const { data, error } = await supabase
+        .from('vehicles')
+        .select('*')
+        .eq('registration', reminder.registration)
+        .maybeSingle()
+      if (error || !data) {
+        setErrorMessage(error
+          ? `Unable to open vehicle: ${error.message}`
+          : `Vehicle ${reminder.registration} was not found in the archive.`)
+        window.scrollTo(0, 0)
+        return
+      }
+      setSelectedVehicle(data)
+    } catch (error) {
+      setErrorMessage(`Unable to open vehicle: ${error.message || 'Please try again.'}`)
+      window.scrollTo(0, 0)
+    } finally {
+      setOpeningRegistration(null)
+    }
+  }
+
+  async function backToReminders() {
+    setSelectedVehicle(null)
+    window.scrollTo(0, 0)
+    await loadReminders()
   }
 
   function openEditor(reminder) {
@@ -445,6 +491,38 @@ export default function ServiceReminders({
     }
   }
 
+  if (selectedVehicle) {
+    return (
+      <div className="app vehicle-search-page">
+        <header className="app-header">
+          <div className="app-header-inner">
+            <button type="button" onClick={backToReminders}>
+              Back to Service Reminders
+            </button>
+            <h1 className="app-header-title">Vehicle Service Archive</h1>
+            <div className="app-header-actions">
+              <button type="button" onClick={handleLogout}>Logout</button>
+            </div>
+          </div>
+        </header>
+        <div className="vehicle-search-container">
+          <StatusMessage
+            type="error"
+            title="Action not completed"
+            message={errorMessage}
+            onClose={() => setErrorMessage('')}
+          />
+          <VehicleProfile
+            key={selectedVehicle.registration}
+            vehicle={selectedVehicle}
+            initiallyEditing
+            onVehicleUpdated={setSelectedVehicle}
+          />
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="service-reminders-page">
       <header className="service-reminders-header">
@@ -511,7 +589,7 @@ export default function ServiceReminders({
         />
 
         {editingReminder && (
-          <section className="service-reminder-edit-panel">
+          <section id="reminder-edit-panel" className="service-reminder-edit-panel">
             <div className="service-reminder-edit-heading">
               <div>
                 <span className="service-reminders-eyebrow">
@@ -836,11 +914,18 @@ export default function ServiceReminders({
                       <footer className="service-reminder-actions">
                         <button
                           type="button"
-                          onClick={() =>
-                            openEditor(reminder)
-                          }
+                          onClick={() => openVehicleEditor(reminder)}
+                          disabled={Boolean(openingRegistration || savingReminder || processingReminderId)}
                         >
-                          Edit
+                          {openingRegistration === reminder.registration ? 'Opening...' : 'Edit Vehicle'}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => openEditor(reminder)}
+                          disabled={Boolean(openingRegistration || savingReminder || processingReminderId)}
+                        >
+                          Edit Reminder
                         </button>
 
                         {reminder.status ===
