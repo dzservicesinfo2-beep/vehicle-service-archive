@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import VehicleProfile from './VehicleProfile'
+import { inspectionLabel, inspectionDate } from '../lib/vehicleInspection'
 
 const SELECTED_VEHICLE_STORAGE_KEY =
   'dz-services:selected-vehicle-registration'
@@ -365,7 +366,7 @@ export default function VehicleSearch({
     }
 
     if (!hasSearched) {
-      return 'Enter a registration, customer, phone number, make, model or VIN.'
+      return 'Enter a registration, customer, phone number, make or model.'
     }
 
     if (vehicles.length === 0) {
@@ -444,7 +445,7 @@ export default function VehicleSearch({
                 <p>
                   Search the complete workshop archive using
                   a registration, customer name, phone
-                  number, make, model or VIN.
+                  number, make or model.
                 </p>
               </div>
             </section>
@@ -696,11 +697,10 @@ export default function VehicleSearch({
                           </div>
                         </div>
 
-                        {vehicle.vin && (
+                        {(vehicle.inspection_type || vehicle.inspection_expiry_date) && (
                           <div className="vehicle-search-vin">
-                            <small>VIN</small>
-
-                            <span>{vehicle.vin}</span>
+                            <small>{inspectionLabel(vehicle)}</small>
+                            <span>{inspectionDate(vehicle)}</span>
                           </div>
                         )}
 

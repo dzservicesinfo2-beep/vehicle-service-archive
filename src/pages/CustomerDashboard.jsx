@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import { inspectionLabel, inspectionDate } from '../lib/vehicleInspection'
 
 function cleanText(value, fallback = 'Not recorded') {
   const text = String(value ?? '').trim()
@@ -71,7 +72,8 @@ export default function CustomerDashboard() {
     make,
     model,
     year,
-    vin
+    inspection_type,
+    inspection_expiry_date
 `)
             .ilike('email', email)
             .order('registration', {
@@ -415,10 +417,10 @@ export default function CustomerDashboard() {
                           </div>
 
                           <div>
-                            <span>VIN</span>
+                            <span>{inspectionLabel(vehicle)}</span>
 
                             <strong>
-                              {cleanText(vehicle.vin)}
+                              {inspectionDate(vehicle)}
                             </strong>
                           </div>
                         </div>
@@ -457,9 +459,9 @@ export default function CustomerDashboard() {
                               </div>
 
                               <div className="customer-vehicle-detail-wide">
-                                <span>VIN</span>
+                                <span>{inspectionLabel(vehicle)}</span>
                                 <strong>
-                                  {cleanText(vehicle.vin)}
+                                  {inspectionDate(vehicle)}
                                 </strong>
                               </div>
                             </section>

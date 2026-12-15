@@ -7,6 +7,7 @@ import PhotoUpload from './PhotoUpload'
 import PDFReport from './PDFReport'
 import DeleteVehicle from './DeleteVehicle'
 import VehicleTimeline from './VehicleTimeline'
+import { inspectionLabel, inspectionDate } from '../lib/vehicleInspection'
 
 function getServiceFormStorageKey(registration) {
   return `dz-services:service-form-open:${registration}`
@@ -240,11 +241,9 @@ export default function VehicleProfile({
               </div>
 
               <div className="vehicle-details-row">
-                <dt>VIN</dt>
+                <dt>{inspectionLabel(vehicle)}</dt>
 
-                <dd>
-                  {vehicle.vin || 'Not provided'}
-                </dd>
+                <dd>{inspectionDate(vehicle)}</dd>
               </div>
             </dl>
           </article>
