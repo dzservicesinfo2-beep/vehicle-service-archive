@@ -10,6 +10,7 @@ import CustomerManagement from './pages/CustomerManagement'
 import ServiceReminders from './pages/ServiceReminders'
 import Dashboard from './pages/Dashboard'
 import NewVehicle from './pages/NewVehicle'
+import DataCentreGate from './pages/DataCentreGate'
 
 function App() {
   const isResetPasswordPage =
@@ -170,6 +171,17 @@ function App() {
           </button>
         </div>
       </main>
+    )
+  }
+
+  // Stage 1: protected entry only. Dashboard navigation is added in Stage 2.
+  if (window.location.pathname.replace(/\/$/, '') === '/data-centre') {
+    return (
+      <DataCentreGate
+        key={session.user.id + ':' + profile.role}
+        userId={session.user.id}
+        eligible={profile.active === true && ['admin', 'employee'].includes(profile.role)}
+      />
     )
   }
 
