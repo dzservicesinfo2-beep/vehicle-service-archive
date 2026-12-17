@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import { optionValues, buildLabourRows, buildPartsRows, groupRows } from '../lib/dataCentreModel'
+import { optionValues, buildLabourRows, buildPartsRows, groupRows, indexLabourStandards, findLabourStandard } from '../lib/dataCentreModel'
 import './DataCentre.css'
 
 const empty = { make: '', model: '', year: '', search: '', customer: '', registration: '' }
@@ -20,6 +20,11 @@ async function allRows(table, order='id') {
 }
 function Filter({label,value,options,onChange}) {
   return <label>{label}<select value={value} onChange={e=>onChange(e.target.value)}><option value="">All</option>{options.map(v=><option key={v} value={v}>{v}</option>)}</select></label>
+}
+function StandardHours({row,index}) {
+  const standard=findLabourStandard(row,index)
+  if(!standard) return null
+  return <div className="dc-values"><div><small>Owner-approved standard{standard.vehicle_year?' · '+standard.vehicle_year:' · Model-wide'}</small><strong>{hours(standard.standard_hours)}</strong><small>Approved {date(standard.approved_on)}</small></div></div>
 }
 function Record({row,tab}) {
   return <div className="dc-record">
@@ -42,25 +47,26 @@ function Record({row,tab}) {
 export default function DataCentre() {
   const [tab,setTab]=useState('labour')
   const [filters,setFilters]=useState(empty)
-  const [data,setData]=useState({labour:[],parts:[]})
+  const [data,setData]=useState({labour:[],parts:[],standards:[]})
   const [status,setStatus]=useState('loading')
   const [retry,setRetry]=useState(0)
   useEffect(()=>{
     let active=true
-    Promise.all([allRows('data_centre_labour'),allRows('data_centre_part_purchases'),allRows('data_centre_part_sales'),allRows('data_centre_part_matches','purchase_id')]).then(([labour,purchases,sales,matches])=>{
+    Promise.all([allRows('data_centre_labour'),allRows('data_centre_part_purchases'),allRows('data_centre_part_sales'),allRows('data_centre_part_matches','purchase_id'),allRows('data_centre_labour_standards')]).then(([labour,purchases,sales,matches,standards])=>{
       if(!active)return
-      setData({labour:buildLabourRows(labour),parts:buildPartsRows(purchases,sales,matches)})
+      setData({labour:buildLabourRows(labour),parts:buildPartsRows(purchases,sales,matches),standards})
       setStatus('ready')
-    }).catch(()=>{if(active){setData({labour:[],parts:[]});setStatus('error')}})
+    }).catch(()=>{if(active){setData({labour:[],parts:[],standards:[]});setStatus('error')}})
     return ()=>{active=false}
   },[retry])
+  const standardsIndex=useMemo(()=>indexLabourStandards(data.standards),[data.standards])
   const rows=data[tab]
   const groups=useMemo(()=>groupRows(rows,filters,tab),[rows,filters,tab])
   const makeOptions=optionValues(rows,'make',{})
   const modelOptions=optionValues(rows,'model',{make:filters.make})
   const yearOptions=optionValues(rows,'vehicle_year',{make:filters.make,model:filters.model})
   function chooseTab(next) {setTab(next);setFilters(empty)}
-  function refresh(){setStatus('loading');setData({labour:[],parts:[]});setRetry(n=>n+1)}
+  function refresh(){setStatus('loading');setData({labour:[],parts:[],standards:[]});setRetry(n=>n+1)}
   return <section className="dc-workspace">
     <div className="dc-tabs" aria-label="Pricing database">
       <button type="button" aria-pressed={tab==='labour'} onClick={()=>chooseTab('labour')}>Labour Data</button>
@@ -77,10 +83,11 @@ export default function DataCentre() {
     <div className="dc-toolbar"><button type="button" onClick={()=>setFilters(empty)}>Clear filters</button><button type="button" onClick={refresh}>Refresh data</button><span>{status==='ready'?groups.length+' results':''}</span></div>
     {status==='loading'?<p role="status">Loading pricing records…</p>:status==='error'?<p role="alert">Unable to load pricing records. Refresh to try again.</p>:groups.length===0?<p className="dc-empty">{rows.length?'No matching records.':'No historical records imported yet.'}</p>:groups.map(({key,latest,history,unmatchedSales})=><article className="dc-card" key={key}>
       <div className="dc-card-heading"><div><h2>{latest.label}</h2><p>{[latest.make,latest.model,latest.vehicle_year].filter(Boolean).join(' ')||'Vehicle not recorded'}{tab==='labour'?' · '+(latest.customer_type||'Unclassified'):''}</p></div><span>{latest.kind==='sale-only'?'Latest sale':'Latest '+(tab==='parts'?'purchase':'invoice')}</span></div>
+      {tab==='labour'&&<StandardHours row={latest} index={standardsIndex}/>}
       <Record row={latest} tab={tab}/>
       {history.length>0&&<details><summary>{tab==='parts'?(latest.kind==='purchase'?'Previous purchases':'Previous sales'):'Previous records'} ({history.length})</summary>{history.map(row=><Record key={row.kind+':'+row.id} row={row} tab={tab}/>)}</details>}
       {tab==='parts'&&unmatchedSales?.length>0&&<details><summary>Unmatched sales ({unmatchedSales.length})</summary>{unmatchedSales.map(row=><Record key={'unmatched:'+row.id} row={row} tab={tab}/>)}</details>}
     </article>)}
-    <p className="dc-footnote">{tab==='labour'?'Historical billed hours are not actual mechanic working hours.':'Selling prices appear only where a sale has been recorded. Unmatched sales remain separate from purchase history. Credit notes are excluded from the price guide. Prices are per unit; missing VAT information is not estimated.'} Missing values are shown as —.</p>
+    <p className="dc-footnote">{tab==='labour'?'Historical billed hours are not actual mechanic working hours. Owner-approved standards are shown separately when available. Model-wide standards are not measured times for every vehicle year.':'Selling prices appear only where a sale has been recorded. Unmatched sales remain separate from purchase history. Credit notes are excluded from the price guide. Prices are per unit; missing VAT information is not estimated.'} Missing values are shown as —.</p>
   </section>
 }
