@@ -38,9 +38,10 @@ function Record({row,tab}) {
       <div><small>Actual hours</small><strong>{hours(row.actual_hours)}</strong></div>
       <div><small>Pricing</small><strong>{row.pricing_type==='unknown'?'Nonstandard / unverified':row.pricing_type}</strong></div>
     </div>:<div className="dc-values">
-      <div><small>Cost incl. VAT / unit</small><strong>{fmt(row.unit_cost_inc_vat,row.currency)}</strong>{row.unit_cost_inc_vat==null&&row.unit_cost_ex_vat!=null&&<small>{fmt(row.unit_cost_ex_vat,row.currency)} excl. VAT</small>}</div>
+      <div><small>Cost incl. VAT / unit</small><strong>{fmt(row.unit_cost_inc_vat,row.currency)}</strong>{row.unit_cost_ex_vat!=null&&<small>{fmt(row.unit_cost_ex_vat,row.currency)} excl. VAT</small>}</div>
+      <div><small>Recorded quantity</small><strong>{row.quantity==null?'—':Number(row.quantity).toLocaleString('en-IE',{maximumFractionDigits:4})}</strong><small>{row.kind==='purchase'?'Purchased':'Sold'}</small></div>
       <div><small>Recommended retail / unit{row.retail_vat_included===true?' incl. VAT':row.retail_vat_included===false?' excl. VAT':' (VAT basis unknown)'}</small><strong>{fmt(row.recommended_retail,row.currency)}</strong></div>
-      <div><small>Sold for / unit incl. VAT</small>{row.sales?.length?row.sales.map(s=><div key={s.id}><strong>{fmt(s.unit_sold_inc_vat,s.currency)}</strong><small>{date(s.sale_date)}{s.matched_quantity!=null?' · Qty '+s.matched_quantity:''}{s.invoice_number?' · Invoice '+s.invoice_number:''}{s.unit_sold_inc_vat==null&&s.unit_sold_ex_vat!=null?' · '+fmt(s.unit_sold_ex_vat,s.currency)+' excl. VAT':''}</small></div>):<strong>—</strong>}</div>
+      <div><small>Sold for / unit excl. VAT (invoice entry)</small>{row.sales?.length?row.sales.map(s=><div key={s.id}><strong>{fmt(s.unit_sold_ex_vat,s.currency)}</strong><small>{fmt(s.unit_sold_inc_vat,s.currency)} incl. VAT</small><small>{date(s.sale_date)}{s.quantity!=null?' · Invoice qty '+s.quantity:''}{s.matched_quantity!=null?' · Matched qty '+s.matched_quantity:''}{s.invoice_number?' · Invoice '+s.invoice_number:''}</small></div>):<strong>—</strong>}</div>
     </div>}
   </div>
 }
@@ -62,10 +63,11 @@ export default function DataCentre() {
   const standardsIndex=useMemo(()=>indexLabourStandards(data.standards),[data.standards])
   const rows=data[tab]
   const groups=useMemo(()=>groupRows(rows,filters,tab),[rows,filters,tab])
-  const makeOptions=optionValues(rows,'make',{})
-  const modelOptions=optionValues(rows,'model',{make:filters.make})
-  const yearOptions=optionValues(rows,'vehicle_year',{make:filters.make,model:filters.model})
-  function chooseTab(next) {setTab(next);setFilters(empty)}
+  const allVehicles=useMemo(()=>[...data.labour,...data.parts],[data.labour,data.parts])
+  const makeOptions=optionValues(allVehicles,'make',{})
+  const modelOptions=optionValues(allVehicles,'model',{make:filters.make})
+  const yearOptions=optionValues(allVehicles,'vehicle_year',{make:filters.make,model:filters.model})
+  function chooseTab(next) {setTab(next);setFilters(f=>({...f,search:'',customer:''}))}
   function refresh(){setStatus('loading');setData({labour:[],parts:[],standards:[]});setRetry(n=>n+1)}
   return <section className="dc-workspace">
     <div className="dc-tabs" aria-label="Pricing database">
@@ -77,17 +79,17 @@ export default function DataCentre() {
       <Filter label="Model (optional)" value={filters.model} options={modelOptions} onChange={model=>setFilters(f=>({...f,model,year:''}))}/>
       <Filter label="Vehicle year (optional)" value={filters.year} options={yearOptions} onChange={year=>setFilters(f=>({...f,year}))}/>
       <label>{tab==='labour'?'Search repair':'Search part'}<input value={filters.search} onChange={e=>setFilters(f=>({...f,search:e.target.value}))} placeholder={tab==='labour'?'Full service':'Water pump'}/></label>
-      {tab==='labour'&&<label>Registration (optional)<input value={filters.registration} onChange={e=>setFilters(f=>({...f,registration:e.target.value}))} placeholder="Vehicle reg"/></label>}
+      <label>Registration (optional)<input value={filters.registration} onChange={e=>setFilters(f=>({...f,registration:e.target.value}))} placeholder="Vehicle reg"/></label>
       {tab==='labour'&&<label>Customer type<select value={filters.customer} onChange={e=>setFilters(f=>({...f,customer:e.target.value}))}><option value="">All</option><option value="private">Private</option><option value="commercial">Commercial</option></select></label>}
     </div>
-    <div className="dc-toolbar"><button type="button" onClick={()=>setFilters(empty)}>Clear filters</button><button type="button" onClick={refresh}>Refresh data</button><span>{status==='ready'?groups.length+' results':''}</span></div>
-    {status==='loading'?<p role="status">Loading pricing records…</p>:status==='error'?<p role="alert">Unable to load pricing records. Refresh to try again.</p>:groups.length===0?<p className="dc-empty">{rows.length?'No matching records.':'No historical records imported yet.'}</p>:groups.map(({key,latest,history,unmatchedSales})=><article className="dc-card" key={key}>
+    <div className="dc-toolbar"><button type="button" onClick={()=>setFilters(empty)}>Clear filters</button><button type="button" onClick={refresh}>Refresh data</button>{(filters.make||filters.model||filters.year||filters.registration)&&<button type="button" onClick={()=>setFilters(f=>({...f,make:'',model:'',year:'',registration:''}))}>Compare all vehicles</button>}<span>{status==='ready'?groups.length+' results':''}</span></div>
+    {status==='loading'?<p role="status">Loading pricing records…</p>:status==='error'?<p role="alert">Unable to load pricing records. Refresh to try again.</p>:groups.length===0?<p className="dc-empty">{rows.length?'No matching records for these filters. Use Compare all vehicles to view other vehicle references; part fitment is not confirmed.':'No historical records imported yet.'}</p>:groups.map(({key,latest,history,unmatchedSales})=><article className="dc-card" key={key}>
       <div className="dc-card-heading"><div><h2>{latest.label}</h2><p>{[latest.make,latest.model,latest.vehicle_year].filter(Boolean).join(' ')||'Vehicle not recorded'}{tab==='labour'?' · '+(latest.customer_type||'Unclassified'):''}</p></div><span>{latest.kind==='sale-only'?'Latest sale':'Latest '+(tab==='parts'?'purchase':'invoice')}</span></div>
       {tab==='labour'&&<StandardHours row={latest} index={standardsIndex}/>}
       <Record row={latest} tab={tab}/>
       {history.length>0&&<details><summary>{tab==='parts'?(latest.kind==='purchase'?'Previous purchases':'Previous sales'):'Previous records'} ({history.length})</summary>{history.map(row=><Record key={row.kind+':'+row.id} row={row} tab={tab}/>)}</details>}
       {tab==='parts'&&unmatchedSales?.length>0&&<details><summary>Unmatched sales ({unmatchedSales.length})</summary>{unmatchedSales.map(row=><Record key={'unmatched:'+row.id} row={row} tab={tab}/>)}</details>}
     </article>)}
-    <p className="dc-footnote">{tab==='labour'?'Historical billed hours are not actual mechanic working hours. Owner-approved standards are shown separately when available. Model-wide standards are not measured times for every vehicle year.':'Selling prices appear only where a sale has been recorded. Unmatched sales remain separate from purchase history. Credit notes are excluded from the price guide. Prices are per unit; missing VAT information is not estimated.'} Missing values are shown as —.</p>
+    <p className="dc-footnote">{tab==='labour'?'Historical billed hours are not actual mechanic working hours. Owner-approved standards are shown separately when available. Model-wide standards are not measured times for every vehicle year.':'Selling prices appear only where a sale has been recorded. Unmatched sales remain separate from purchase history. Credit notes are excluded from the price guide. Prices are per unit; use the excluding-VAT price in an invoice that calculates VAT separately. Recorded quantity refers to the historical invoice, not the quantity required on another vehicle. Missing VAT information is not estimated.'} Missing values are shown as —.</p>
   </section>
 }
