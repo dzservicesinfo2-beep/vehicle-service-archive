@@ -1,0 +1,83 @@
+import { useEffect, useMemo, useState } from 'react'
+import { supabase } from '../lib/supabase'
+import { optionValues, buildLabourRows, buildPartsRows, groupRows } from '../lib/dataCentreModel'
+import './DataCentre.css'
+
+const empty = { make: '', model: '', year: '', search: '', customer: '' }
+const fmt = (v, currency = 'EUR') => v == null ? '—' : new Intl.NumberFormat('en-IE', {style:'currency',currency}).format(Number(v))
+const hours = v => v == null ? '—' : Number(v).toLocaleString('en-IE', {maximumFractionDigits:4}) + ' h'
+const date = v => v ? new Date(v+'T00:00:00Z').toLocaleDateString('en-IE',{timeZone:'UTC'}) : 'Date not recorded'
+async function allRows(table, order='id') {
+  const out=[]
+  for(let offset=0;;offset+=500) {
+    let query=supabase.from(table).select('*').order(order,{ascending:true})
+    if(table==='data_centre_part_matches') query=query.order('sale_id',{ascending:true})
+    const {data,error}=await query.range(offset,offset+499)
+    if(error) throw error
+    out.push(...(data||[]))
+    if(!data||data.length<500) return out
+  }
+}
+function Filter({label,value,options,onChange}) {
+  return <label>{label}<select value={value} onChange={e=>onChange(e.target.value)}><option value="">All</option>{options.map(v=><option key={v} value={v}>{v}</option>)}</select></label>
+}
+function Record({row,tab}) {
+  return <div className="dc-record">
+    <div className="dc-meta"><span>{date(row.date)}{row.invoice_number?' · Invoice '+row.invoice_number:''}{row.registration?' · '+row.registration:''}</span><span>{row.kind==='sale-only'?'Sale only — purchase not linked':row.kind==='purchase'?(row.supplier||'Supplier not recorded'):row.customer_name||'Customer not recorded'}</span></div>
+    {tab==='labour'?<div className="dc-values">
+      <div><small>Billed hours</small><strong>{hours(row.billed_hours)}</strong></div>
+      <div><small>Hourly rate</small><strong>{fmt(row.hourly_rate,row.currency)}</strong></div>
+      <div><small>Charge excl. VAT</small><strong>{fmt(row.charge_ex_vat,row.currency)}</strong></div>
+      <div><small>Charge incl. VAT</small><strong>{fmt(row.charge_inc_vat,row.currency)}</strong></div>
+      <div><small>Actual hours</small><strong>{hours(row.actual_hours)}</strong></div>
+      <div><small>Pricing</small><strong>{row.pricing_type}</strong></div>
+    </div>:<div className="dc-values">
+      <div><small>Cost incl. VAT / unit</small><strong>{fmt(row.unit_cost_inc_vat,row.currency)}</strong></div>
+      <div><small>Recommended retail / unit{row.retail_vat_included===true?' incl. VAT':row.retail_vat_included===false?' excl. VAT':''}</small><strong>{fmt(row.recommended_retail,row.currency)}</strong></div>
+      <div><small>Sold for / unit incl. VAT</small>{row.sales?.length?row.sales.map(s=><div key={s.id}><strong>{fmt(s.unit_sold_inc_vat,s.currency)}</strong><small>{date(s.sale_date)}{s.invoice_number?' · Invoice '+s.invoice_number:''}{s.unit_sold_inc_vat==null&&s.unit_sold_ex_vat!=null?' · '+fmt(s.unit_sold_ex_vat,s.currency)+' excl. VAT':''}</small></div>):<strong>—</strong>}</div>
+    </div>}
+  </div>
+}
+export default function DataCentre() {
+  const [tab,setTab]=useState('labour')
+  const [filters,setFilters]=useState(empty)
+  const [data,setData]=useState({labour:[],parts:[]})
+  const [status,setStatus]=useState('loading')
+  const [retry,setRetry]=useState(0)
+  useEffect(()=>{
+    let active=true
+    Promise.all([allRows('data_centre_labour'),allRows('data_centre_part_purchases'),allRows('data_centre_part_sales'),allRows('data_centre_part_matches','purchase_id')]).then(([labour,purchases,sales,matches])=>{
+      if(!active)return
+      setData({labour:buildLabourRows(labour),parts:buildPartsRows(purchases,sales,matches)})
+      setStatus('ready')
+    }).catch(()=>{if(active){setData({labour:[],parts:[]});setStatus('error')}})
+    return ()=>{active=false}
+  },[retry])
+  const rows=data[tab]
+  const groups=useMemo(()=>groupRows(rows,filters,tab),[rows,filters,tab])
+  const makeOptions=optionValues(rows,'make',{})
+  const modelOptions=optionValues(rows,'model',{make:filters.make})
+  const yearOptions=optionValues(rows,'vehicle_year',{make:filters.make,model:filters.model})
+  function chooseTab(next) {setTab(next);setFilters(empty)}
+  function refresh(){setStatus('loading');setData({labour:[],parts:[]});setRetry(n=>n+1)}
+  return <section className="dc-workspace">
+    <div className="dc-tabs" aria-label="Pricing database">
+      <button type="button" aria-pressed={tab==='labour'} onClick={()=>chooseTab('labour')}>Labour Data</button>
+      <button type="button" aria-pressed={tab==='parts'} onClick={()=>chooseTab('parts')}>Parts Price Data</button>
+    </div>
+    <div className="dc-filters">
+      <Filter label="Make" value={filters.make} options={makeOptions} onChange={make=>setFilters(f=>({...f,make,model:'',year:''}))}/>
+      <Filter label="Model (optional)" value={filters.model} options={modelOptions} onChange={model=>setFilters(f=>({...f,model,year:''}))}/>
+      <Filter label="Vehicle year (optional)" value={filters.year} options={yearOptions} onChange={year=>setFilters(f=>({...f,year}))}/>
+      <label>{tab==='labour'?'Search repair':'Search part'}<input value={filters.search} onChange={e=>setFilters(f=>({...f,search:e.target.value}))} placeholder={tab==='labour'?'Full service':'Water pump'}/></label>
+      {tab==='labour'&&<label>Customer type<select value={filters.customer} onChange={e=>setFilters(f=>({...f,customer:e.target.value}))}><option value="">All</option><option value="private">Private</option><option value="commercial">Commercial</option></select></label>}
+    </div>
+    <div className="dc-toolbar"><button type="button" onClick={()=>setFilters(empty)}>Clear filters</button><button type="button" onClick={refresh}>Refresh data</button><span>{status==='ready'?groups.length+' results':''}</span></div>
+    {status==='loading'?<p role="status">Loading pricing records…</p>:status==='error'?<p role="alert">Unable to load pricing records. Refresh to try again.</p>:groups.length===0?<p className="dc-empty">{rows.length?'No matching records.':'No historical records imported yet.'}</p>:groups.map(({key,latest,history})=><article className="dc-card" key={key}>
+      <div className="dc-card-heading"><div><h2>{latest.label}</h2><p>{[latest.make,latest.model,latest.vehicle_year].filter(Boolean).join(' ')||'Vehicle not recorded'}{tab==='labour'?' · '+(latest.customer_type||'Unclassified'):''}</p></div><span>{latest.kind==='sale-only'?'Latest sale':'Latest '+(tab==='parts'?'purchase':'invoice')}</span></div>
+      <Record row={latest} tab={tab}/>
+      {history.length>0&&<details><summary>Previous records ({history.length})</summary>{history.map(row=><Record key={row.kind+':'+row.id} row={row} tab={tab}/>)}</details>}
+    </article>)}
+    <p className="dc-footnote">{tab==='labour'?'Historical billed hours are not actual mechanic working hours.':'Selling prices appear only where a sale has been recorded. Unmatched purchase and sale records remain separate.'} Missing values are shown as —.</p>
+  </section>
+}
