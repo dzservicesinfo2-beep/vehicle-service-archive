@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import DataCentre from './DataCentre'
 
 export default function DataCentreGate({ userId, eligible }) {
   const [status, setStatus] = useState('checking')
@@ -14,7 +15,6 @@ export default function DataCentreGate({ userId, eligible }) {
         setStatus('denied')
         return
       }
-      setStatus('checking')
       try {
         const { data, error } = await supabase
           .from('data_centre_access')
@@ -50,15 +50,13 @@ export default function DataCentreGate({ userId, eligible }) {
           </div>
           <a className="dashboard-secondary-action" href="/">Back to Archive</a>
         </header>
-        <section className="dashboard-panel" aria-live="polite">
-          {allowed ? (
-            <p>The restricted Data Centre foundation is ready. Labour Data and Parts Price Data will be added in the next development stage.</p>
-          ) : status === 'checking' && eligible ? (
+        {allowed ? <DataCentre /> : <section className="dashboard-panel" aria-live="polite">
+          {status === 'checking' && eligible ? (
             <p>Verifying your account permissions.</p>
           ) : (
             <p>This account does not have permission to access internal pricing data.</p>
           )}
-        </section>
+        </section>}
       </div>
     </main>
   )
