@@ -15,7 +15,31 @@ export function matchesVehicle(row,f) { return (!f.make||norm(row.make)===norm(f
 
 export function optionValues(rows,key,f) { return [...new Map(rows.filter(r=>matchesVehicle(r,f)&&norm(r[key])).map(r=>[norm(r[key]),String(r[key]).trim()])).values()].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})) }
 
-export function buildLabourRows(rows) { return rows.map(r=>({...r,label:r.repair_description,date:r.invoice_date,kind:'labour'})) }
+export function buildLabourRows(rows) { return rows.filter(r=>!r.guide_excluded).map(r=>({...r,label:r.repair_description,date:r.invoice_date,kind:'labour'})) }
+
+// Standards are independent of historical charges and customer class.
+// Never apply a model standard to an unidentified or disputed vehicle.
+function standardKey(row,year) {
+  return JSON.stringify([norm(row.make),norm(row.model),norm(row.repair_description),year==null?null:String(year)]);
+}
+export function indexLabourStandards(standards) {
+  const index=new Map();
+  const ordered=[...standards].sort((a,b)=>String(b.approved_on??'').localeCompare(String(a.approved_on??''))||String(b.created_at??'').localeCompare(String(a.created_at??''))||String(b.id??'').localeCompare(String(a.id??'')));
+  for(const s of ordered){
+    if(!norm(s.make)||!norm(s.model)||!norm(s.repair_description))continue;
+    const key=standardKey(s,s.vehicle_year);
+    if(!index.has(key))index.set(key,s);
+  }
+  return index;
+}
+export function findLabourStandard(row,index) {
+  if(row.guide_excluded||!norm(row.make)||!norm(row.model)||!norm(row.repair_description)||['conflict','unassigned'].includes(row.vehicle_match_status))return null;
+  const exact=row.vehicle_year==null?null:index.get(standardKey(row,row.vehicle_year));
+  // A withdrawn year-specific standard suppresses fallback until reviewed.
+  const selected=exact||index.get(standardKey(row,null));
+  if(!selected||selected.decision!=='approved'||!Number.isFinite(Number(selected.standard_hours))||Number(selected.standard_hours)<=0)return null;
+  return selected;
+}
 
 function isInvoice(r) { return (!r.document_kind||r.document_kind==='invoice') }
 
