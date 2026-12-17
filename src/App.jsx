@@ -174,7 +174,7 @@ function App() {
     )
   }
 
-  // Stage 1: protected entry only. Dashboard navigation is added in Stage 2.
+  // The protected Data Centre route checks its own database allowlist.
   if (window.location.pathname.replace(/\/$/, '') === '/data-centre') {
     return (
       <DataCentreGate
@@ -265,6 +265,8 @@ function App() {
 
   return (
     <Dashboard
+      key={session.user.id}
+      userId={session.user.id}
       openVehicleSearch={() =>
         setEmployeePage('vehicle-search')
       }
