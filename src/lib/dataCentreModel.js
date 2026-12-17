@@ -1,5 +1,26 @@
 function norm(v) { return String(v ?? '').trim().toLowerCase().replace(/\s+/g,' ') }
 
+// Search aliases expand lookups, not grouping or part fitment claims.
+function searchText(value) {
+  return norm(value).replace(/[–—-]/g,' ').replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim()
+}
+const searchAliases=[
+  ['abs sensor','wheel speed sensor','abs wheel speed sensor'],
+  ['cv joint','c v joint','constant velocity joint'],
+  ['wheel bearing','wheel hub bearing','hub bearing'],
+  ['tracking','wheel alignment'],
+  ['pollen filter','cabin filter','air cabin filter'],
+  ['a c compressor','ac compressor','air conditioning compressor']
+];
+export function matchesPricingSearch(row,query) {
+  const q=searchText(query);
+  if(!q)return true;
+  const fields=[row.label,row.original_description].map(searchText);
+  // Only expand a complete known synonym, so position, size and model qualifiers are not dropped.
+  const variants=searchAliases.find(a=>a.includes(q))||[q];
+  return variants.some(v=>fields.some(f=>(' '+f+' ').includes(' '+v+' ')||f.includes(v)));
+}
+
 function registrationKey(v) { return String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g,'') }
 
 export function normalisePartName(v) {
@@ -75,7 +96,7 @@ export function buildPartsRows(purchases,sales,matches) {
 export function groupRows(rows,filters,kind) {
   const groups=new Map();
   for(const r of rows){
-    if(!matchesVehicle(r,filters)||(!norm(r.label).includes(norm(filters.search))&&!norm(r.original_description).includes(norm(filters.search)))||(kind==='labour'&&filters.customer&&r.customer_type!==filters.customer)||(filters.registration&&!registrationKey(r.registration).includes(registrationKey(filters.registration))))continue;
+    if(!matchesVehicle(r,filters)||!matchesPricingSearch(r,filters.search)||(kind==='labour'&&filters.customer&&r.customer_type!==filters.customer)||(filters.registration&&!registrationKey(r.registration).includes(registrationKey(filters.registration))))continue;
     const complete=norm(r.make)&&norm(r.model)&&r.vehicle_year&&!['conflict','unassigned'].includes(r.vehicle_match_status);
     const key=JSON.stringify([norm(r.make),norm(r.model),r.vehicle_year??null,norm(r.label),kind==='labour'?r.customer_type??null:null,complete?null:(r.vehicle_match_status==='conflict'?'conflict:':'')+(registrationKey(r.registration)||r.id)]);
     const items=groups.get(key)||[];items.push(r);groups.set(key,items)
