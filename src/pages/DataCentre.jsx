@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase'
 import { optionValues, buildLabourRows, buildPartsRows, groupRows } from '../lib/dataCentreModel'
 import './DataCentre.css'
 
-const empty = { make: '', model: '', year: '', search: '', customer: '' }
+const empty = { make: '', model: '', year: '', search: '', customer: '', registration: '' }
 const fmt = (v, currency = 'EUR') => v == null ? '—' : new Intl.NumberFormat('en-IE', {style:'currency',currency}).format(Number(v))
 const hours = v => v == null ? '—' : Number(v).toLocaleString('en-IE', {maximumFractionDigits:4}) + ' h'
 const date = v => v ? new Date(v+'T00:00:00Z').toLocaleDateString('en-IE',{timeZone:'UTC'}) : 'Date not recorded'
@@ -24,13 +24,14 @@ function Filter({label,value,options,onChange}) {
 function Record({row,tab}) {
   return <div className="dc-record">
     <div className="dc-meta"><span>{date(row.date)}{row.invoice_number?' · Invoice '+row.invoice_number:''}{row.registration?' · '+row.registration:''}</span><span>{row.kind==='sale-only'?'Sale only — purchase not linked':row.kind==='purchase'?(row.supplier||'Supplier not recorded'):row.customer_name||'Customer not recorded'}</span></div>
+    {tab==='labour'&&<div className="dc-meta">{row.vehicle_match_status==='conflict'?<strong>Vehicle details conflict — verify before using as a pricing guide.</strong>:row.vehicle_match_status==='unassigned'?<span>Vehicle registration not recorded.</span>:null}{row.vehicle_year_basis==='registration_year'&&<span>Year from registration</span>}{row.vehicle_year_basis==='unknown'&&<span>Vehicle year unverified</span>}{row.source_sheet&&<span>Source: sheet {row.source_sheet.trim()}, row {row.source_row}</span>}</div>}
     {tab==='labour'?<div className="dc-values">
       <div><small>Billed hours</small><strong>{hours(row.billed_hours)}</strong></div>
       <div><small>Hourly rate</small><strong>{fmt(row.hourly_rate,row.currency)}</strong></div>
       <div><small>Charge excl. VAT</small><strong>{fmt(row.charge_ex_vat,row.currency)}</strong></div>
       <div><small>Charge incl. VAT</small><strong>{fmt(row.charge_inc_vat,row.currency)}</strong></div>
       <div><small>Actual hours</small><strong>{hours(row.actual_hours)}</strong></div>
-      <div><small>Pricing</small><strong>{row.pricing_type}</strong></div>
+      <div><small>Pricing</small><strong>{row.pricing_type==='unknown'?'Nonstandard / unverified':row.pricing_type}</strong></div>
     </div>:<div className="dc-values">
       <div><small>Cost incl. VAT / unit</small><strong>{fmt(row.unit_cost_inc_vat,row.currency)}</strong></div>
       <div><small>Recommended retail / unit{row.retail_vat_included===true?' incl. VAT':row.retail_vat_included===false?' excl. VAT':''}</small><strong>{fmt(row.recommended_retail,row.currency)}</strong></div>
@@ -70,6 +71,7 @@ export default function DataCentre() {
       <Filter label="Model (optional)" value={filters.model} options={modelOptions} onChange={model=>setFilters(f=>({...f,model,year:''}))}/>
       <Filter label="Vehicle year (optional)" value={filters.year} options={yearOptions} onChange={year=>setFilters(f=>({...f,year}))}/>
       <label>{tab==='labour'?'Search repair':'Search part'}<input value={filters.search} onChange={e=>setFilters(f=>({...f,search:e.target.value}))} placeholder={tab==='labour'?'Full service':'Water pump'}/></label>
+      {tab==='labour'&&<label>Registration (optional)<input value={filters.registration} onChange={e=>setFilters(f=>({...f,registration:e.target.value}))} placeholder="Vehicle reg"/></label>}
       {tab==='labour'&&<label>Customer type<select value={filters.customer} onChange={e=>setFilters(f=>({...f,customer:e.target.value}))}><option value="">All</option><option value="private">Private</option><option value="commercial">Commercial</option></select></label>}
     </div>
     <div className="dc-toolbar"><button type="button" onClick={()=>setFilters(empty)}>Clear filters</button><button type="button" onClick={refresh}>Refresh data</button><span>{status==='ready'?groups.length+' results':''}</span></div>
