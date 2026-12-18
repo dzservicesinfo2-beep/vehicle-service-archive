@@ -8,7 +8,7 @@ import { candidateStatuses, documentStatuses, documentMonth, documentSummary, su
 const documentFilters={supplier:'',month:'',status:'',search:''}
 const matchFilters={supplier:'',status:'',registration:'',search:''}
 const documentFields='xero_invoice_id,invoice_number,supplier,invoice_date,currency,invoice_total,xero_status,has_attachment,hubdoc_url,possible_duplicate,import_status,original_reference,last_checked_at,needs_reconciliation'
-const purchaseFields='id,invoice_number,purchase_date,registration,make,model,vehicle_year,part_name,original_description,supplier,quantity,unit_cost_inc_vat,unit_cost_ex_vat,recommended_retail,retail_vat_included,currency,vehicle_match_status,document_kind,source_system,source_document_id,source_line_ref'
+const purchaseFields='id,invoice_number,purchase_date,registration,make,model,vehicle_year,part_name,original_description,supplier,quantity,unit_cost_inc_vat,unit_cost_ex_vat,recommended_retail,retail_vat_included,currency,vehicle_match_status,document_kind,source_system,source_document_id,source_line_ref,supplier_register_id,supplier_part_number,supplier_import_stage_id'
 const saleFields='id,invoice_number,sale_date,registration,make,model,vehicle_year,part_name,original_description,quantity,unit_sold_ex_vat,unit_sold_inc_vat,currency,vehicle_match_status,document_kind,source_line_ref'
 async function fetchRows(table,fields,order,secondOrder){
   const out=[]
@@ -78,7 +78,7 @@ function CandidateCard({purchase,review,salesById,links}){
     <div className="dc-card-heading"><div><h2>{purchase.part_name}</h2><p>{purchase.supplier||'Supplier not recorded'} · {purchase.invoice_number?'Supplier invoice '+purchase.invoice_number:'Invoice number not recorded'} · {displayDate(purchase.purchase_date)}</p></div><strong>{candidateStatuses[review.status]||readable(review.status)}</strong></div>
     <div className="dc-meta"><span>{shown(purchase.registration)} · {[purchase.make,purchase.model,purchase.vehicle_year].filter(Boolean).join(' ')||'Vehicle not recorded'}</span><span>{readable(purchase.document_kind)}</span></div>
     <div className="dc-values"><Field label="Purchased quantity" value={shown(purchase.quantity)}/><Field label="Purchase unit cost incl. VAT" value={fmtMoney(purchase.unit_cost_inc_vat,purchase.currency)}/><Field label="Purchase unit cost excl. VAT" value={fmtMoney(purchase.unit_cost_ex_vat,purchase.currency)}/><Field label={'Recommended retail / unit'+(purchase.retail_vat_included===true?' incl. VAT':purchase.retail_vat_included===false?' excl. VAT':' (VAT basis unknown)')} value={fmtMoney(purchase.recommended_retail,purchase.currency)}/></div>
-    {purchase.original_description&&<p className="dc-footnote">Original purchase description: {purchase.original_description}</p>}
+    {purchase.supplier_part_number&&<p className="dc-footnote">Supplier part number: {purchase.supplier_part_number}</p>}{purchase.original_description&&<p className="dc-footnote">Original purchase description: {purchase.original_description}</p>}
     {purchase.source_line_ref&&<p className="dc-footnote">Source: {purchase.source_system||'Not recorded'} · {purchase.source_line_ref}</p>}
     {review.status==='insufficient_evidence'&&<p className="dc-footnote">Registration, part identity, date, quantity or vehicle/invoice evidence is insufficient for a proposed link.</p>}
     {review.status==='no_candidate'&&<p className="dc-footnote">No eligible sale found in the selected date window. This does not mean the part was never sold.</p>}
@@ -130,7 +130,7 @@ export default function SupplierReview({active}){
   const documentLines=useMemo(()=>{
     const counts=new Map()
     const ids=new Set(documents.map(d=>String(d.xero_invoice_id)))
-    for(const p of parts.purchases)if(p.source_document_id&&ids.has(String(p.source_document_id))){const id=String(p.source_document_id);counts.set(id,(counts.get(id)||0)+1)}
+    for(const p of parts.purchases){const id=String(p.supplier_register_id||p.source_document_id||'');if(ids.has(id))counts.set(id,(counts.get(id)||0)+1)}
     return counts
   },[documents,parts.purchases])
   const reviews=useMemo(()=>proposePartMatches(parts.purchases,parts.sales,parts.matches,windowDays),[parts,windowDays])
@@ -193,6 +193,6 @@ export default function SupplierReview({active}){
         <div className="dc-toolbar"><button type="button" onClick={()=>{setMf(matchFilters);setWindowDays(30);setMatchPage(1)}}>Clear filters</button><span>{visibleReviews.length} matching purchase lines</span></div>
         {visibleReviews.length===0?<p className="dc-empty">{parts.purchases.length?'No purchases match these filters.':'No purchase lines have been imported yet.'}</p>:<><Pager page={matchPager} total={visibleReviews.length} onChange={setMatchPage}/>{matchPager.rows.map(review=><CandidateCard key={review.purchase_id} review={review} purchase={purchasesById.get(review.purchase_id)} salesById={salesById} links={linksByPurchase.get(review.purchase_id)||[]}/>)}<Pager page={matchPager} total={visibleReviews.length} onChange={setMatchPage}/></>}
       </>}
-    </>:view==='queue'?<SupplierImportQueue/>:<SupplierImportValidation documents={documents} purchases={parts.purchases} contextReady={documentState==='ready'&&partsState==='ready'}/>}
+    </>:view==='queue'?<SupplierImportQueue onPosted={reload}/>:<SupplierImportValidation documents={documents} purchases={parts.purchases} contextReady={documentState==='ready'&&partsState==='ready'}/>}
   </section>
 }
