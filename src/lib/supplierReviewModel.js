@@ -4,7 +4,7 @@ const text=v=>String(v??'').trim()
 const norm=v=>text(v).toLowerCase().replace(/\s+/g,' ')
 const registerKey=v=>text(v).toUpperCase().replace(/[^A-Z0-9]/g,'')
 export const documentStatuses={
-  awaiting_original:'Awaiting original',review:'Marked for review',parsed:'Parsed',imported:'Imported',excluded:'Excluded'
+  awaiting_original:'Awaiting original',review:'Marked for review',extracted:'Parts rows posted',parsed:'Parsed',imported:'Imported',excluded:'Excluded'
 }
 export const candidateStatuses={
   review_candidate:'Single candidate — review',quantity_review:'Quantity differs — review',
