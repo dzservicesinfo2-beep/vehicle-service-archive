@@ -6,7 +6,7 @@ const PAGE_SIZE=10
 const shown=v=>v===null||v===undefined||String(v).trim()===''?'Not recorded':String(v)
 function Field({label,value}){return <div><small>{label}</small><strong>{shown(value)}</strong></div>}
 function money(value,currency){return value==null?'Not recorded':shown(value)+' '+shown(currency)}
-function ReviewControls({row,review,receipt,postingEnabled,onRefresh,onPosted}){
+function ReviewControls({row,review,receipt,postingEnabled,held,onRefresh,onPosted}){
   const [evidence,setEvidence]=useState(null),[checks,setChecks]=useState({}),[working,setWorking]=useState(false),[reading,setReading]=useState(false),[message,setMessage]=useState(''),[confirmed,setConfirmed]=useState(false)
   const requestId=useRef(0)
   useEffect(()=>()=>{requestId.current++},[])
@@ -22,7 +22,7 @@ function ReviewControls({row,review,receipt,postingEnabled,onRefresh,onPosted}){
     finally{if(id===requestId.current)setReading(false)}
   }
   async function approve(){
-    if(working||reading||!readyForOriginalReview(evidence,checks)||review||receipt)return
+    if(held||working||reading||!readyForOriginalReview(evidence,checks)||review||receipt)return
     setWorking(true);setMessage('')
     try{
       const {data,error}=await supabase.rpc('data_centre_review_supplier_original',originalReviewPayload(row.id,evidence,checks))
@@ -33,7 +33,7 @@ function ReviewControls({row,review,receipt,postingEnabled,onRefresh,onPosted}){
     finally{setWorking(false)}
   }
   async function post(){
-    if(!postingEnabled||!review||receipt||!confirmed||working)return
+    if(held||!postingEnabled||!review||receipt||!confirmed||working)return
     setWorking(true);setConfirmed(false);setMessage('')
     try{
       const {data,error}=await supabase.rpc('data_centre_finalize_supplier_invoice',{p_stage_id:row.id,p_confirm:true})
@@ -44,6 +44,7 @@ function ReviewControls({row,review,receipt,postingEnabled,onRefresh,onPosted}){
     finally{setWorking(false)}
   }
   if(receipt)return <div className="dc-record"><strong>Posted to parts database</strong><p>{receipt.purchase_row_count} purchase rows · {new Date(receipt.posted_at).toLocaleString('en-IE')}</p><p className="dc-footnote">Original review recorded and invoice posted together with an import receipt. No sale links were created.</p></div>
+  if(held)return <div className="dc-record"><strong>Reconciliation hold</strong><p>Resolve open discrepancies in the reconciliation queue before approval or posting. {review?'An earlier original review is retained in history.':''}</p></div>
   if(review)return <div className="dc-record"><strong>Original review recorded</strong><p>{review.original_file_name} · {new Date(review.reviewed_at).toLocaleString('en-IE')}</p><p className="dc-footnote">Reviewer attestation and matching local file fingerprint; the server did not inspect the original file.</p>
     {postingEnabled?<><label><input type="checkbox" checked={confirmed} disabled={working} onChange={e=>setConfirmed(e.target.checked)}/> Post the approved part rows and mark the supplier register extracted.</label><div className="dc-toolbar"><button type="button" disabled={!confirmed||working} onClick={post}>{working?'Posting…':'Post approved invoice'}</button></div></>:<p><strong>Final posting locked pending rollout testing.</strong></p>}
     {message&&<p role="status">{message}</p>}
@@ -60,11 +61,11 @@ function ReviewControls({row,review,receipt,postingEnabled,onRefresh,onPosted}){
   </details>
 }
 
-function QueueInvoice({row,review,receipt,postingEnabled,onRefresh,onPosted}){
+function QueueInvoice({row,review,receipt,postingEnabled,held,onRefresh,onPosted,onReport}){
   const invoice=row.invoice_payload||{},assessment=row.server_assessment||{}
   const lines=Array.isArray(assessment.proposed_rows)?assessment.proposed_rows:[]
   return <article className="dc-card">
-    <div className="dc-card-heading"><div><h2>{shown(invoice.supplier)}</h2><p>{shown(invoice.invoice_number)} · {shown(invoice.invoice_date)}</p></div><strong>{receipt?'Posted':review?'Original review recorded':'Original verification pending'}</strong></div>
+    <div className="dc-card-heading"><div><h2>{shown(invoice.supplier)}</h2><p>{shown(invoice.invoice_number)} · {shown(invoice.invoice_date)}</p></div><strong>{receipt?'Posted':held?'Reconciliation hold':review?'Original review recorded':'Original verification pending'}</strong></div>
     <div className="dc-values">
       <Field label="Printed net" value={money(invoice.invoice_total_ex_vat,invoice.currency)}/>
       <Field label="Printed VAT" value={money(invoice.invoice_total_vat,invoice.currency)}/>
@@ -93,10 +94,12 @@ function QueueInvoice({row,review,receipt,postingEnabled,onRefresh,onPosted}){
       </div>)}
     </details>
     <details><summary>Original-document reference</summary><p className="dc-footnote">Source system: {shown(invoice.source_system)} · Document ID: {shown(invoice.source_document_id)}</p><p style={{overflowWrap:'anywhere'}} className="dc-footnote">Extracted file fingerprint: {row.source_sha256}</p><p className="dc-footnote">A staged fingerprint is not proof of original-file verification.</p></details>
-    <ReviewControls row={row} review={review} receipt={receipt} postingEnabled={postingEnabled} onRefresh={onRefresh} onPosted={onPosted}/>
+    {held&&receipt&&<p><strong>Open reconciliation case — posted rows remain unchanged.</strong></p>}
+    <div className="dc-toolbar"><button type="button" onClick={()=>onReport(row.xero_invoice_id,row.id)}>Record discrepancy</button></div>
+    <ReviewControls row={row} review={review} receipt={receipt} postingEnabled={postingEnabled} held={held} onRefresh={onRefresh} onPosted={onPosted}/>
   </article>
 }
-export default function SupplierImportQueue({onPosted=()=>{}}){
+export default function SupplierImportQueue({onPosted=()=>{},onReport=()=>{}}){
   const [page,setPage]=useState(1),[refresh,setRefresh]=useState(0),[filter,setFilter]=useState('')
   const [result,setResult]=useState({key:'',status:'loading',rows:[],count:0})
   const key=JSON.stringify([page,refresh,filter])
@@ -112,13 +115,15 @@ export default function SupplierImportQueue({onPosted=()=>{}}){
         const {data,error,count}=await query.order('staged_at',{ascending:false}).order('id',{ascending:false}).range((page-1)*PAGE_SIZE,page*PAGE_SIZE-1)
         if(error||!Array.isArray(data)||!Number.isInteger(count))throw Error('Queue unavailable')
         const ids=data.map(row=>row.id)
-        const [reviews,receipts,gate]=await Promise.all([
+        const registerIds=[...new Set(data.map(row=>row.xero_invoice_id))]
+        const [reviews,receipts,gate,holds]=await Promise.all([
           ids.length?supabase.from('data_centre_supplier_original_reviews').select('stage_id,original_file_name,reviewed_at').in('stage_id',ids):Promise.resolve({data:[]}),
           ids.length?supabase.from('data_centre_supplier_import_receipts').select('stage_id,posted_at,purchase_row_count').in('stage_id',ids):Promise.resolve({data:[]}),
-          supabase.rpc('data_centre_supplier_import_posting_status')
+          supabase.rpc('data_centre_supplier_import_posting_status'),
+          registerIds.length?supabase.from('data_centre_supplier_reconciliation_queue').select('xero_invoice_id',{count:'exact'}).in('xero_invoice_id',registerIds).eq('status','open'):Promise.resolve({data:[],count:0})
         ])
-        if(reviews.error||receipts.error||!Array.isArray(reviews.data)||!Array.isArray(receipts.data))throw Error('Review receipts unavailable')
-        if(!cancelled)setResult({key,status:'ready',rows:data,count,reviews:Object.fromEntries(reviews.data.map(r=>[r.stage_id,r])),receipts:Object.fromEntries(receipts.data.map(r=>[r.stage_id,r])),postingEnabled:!gate.error&&gate.data===true})
+        if(reviews.error||receipts.error||holds.error||!Array.isArray(holds.data)||holds.count!==holds.data.length||!Array.isArray(reviews.data)||!Array.isArray(receipts.data))throw Error('Review receipts unavailable')
+        if(!cancelled)setResult({key,status:'ready',rows:data,count,reviews:Object.fromEntries(reviews.data.map(r=>[r.stage_id,r])),receipts:Object.fromEntries(receipts.data.map(r=>[r.stage_id,r])),postingEnabled:!gate.error&&gate.data===true,heldIds:new Set(holds.data.map(h=>h.xero_invoice_id))})
       }catch{if(!cancelled)setResult({key,status:'error',rows:[],count:0})}
     }
     const timer=setTimeout(read,filter?250:0)
@@ -131,7 +136,7 @@ export default function SupplierImportQueue({onPosted=()=>{}}){
     <div className="dc-toolbar"><button type="button" onClick={()=>{setFilter('');setPage(1);setRefresh(n=>n+1)}}>Reset and refresh</button></div>
     {status==='loading'?<p role="status">Loading private queue…</p>:status==='error'?<p role="alert">Could not load the queue. Refresh to retry.</p>:<>
       <div className="dc-toolbar"><button type="button" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>Previous</button><button type="button" disabled={page*PAGE_SIZE>=total} onClick={()=>setPage(p=>p+1)}>Next</button><span>{total?((page-1)*PAGE_SIZE+1)+'–'+Math.min(page*PAGE_SIZE,total):'0'} of {total}</span></div>
-      {result.rows.length?result.rows.map(row=><QueueInvoice key={row.id} row={row} review={result.reviews[row.id]} receipt={result.receipts[row.id]} postingEnabled={result.postingEnabled} onRefresh={()=>setRefresh(n=>n+1)} onPosted={onPosted}/>):<p className="dc-empty">{filter?'No staged invoices match this supplier.':'No invoices are staged yet.'}</p>}
+      {result.rows.length?result.rows.map(row=><QueueInvoice key={row.id} row={row} review={result.reviews[row.id]} receipt={result.receipts[row.id]} postingEnabled={result.postingEnabled} held={result.heldIds.has(row.xero_invoice_id)} onReport={onReport} onRefresh={()=>setRefresh(n=>n+1)} onPosted={onPosted}/>):<p className="dc-empty">{filter?'No staged invoices match this supplier.':'No invoices are staged yet.'}</p>}
     </>}
   </div>
 }
