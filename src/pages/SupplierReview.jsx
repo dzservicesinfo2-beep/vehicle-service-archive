@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import SupplierImportValidation from './SupplierImportValidation'
 import SupplierImportQueue from './SupplierImportQueue'
+import SupplierReconciliation from './SupplierReconciliation'
 import { proposePartMatches } from '../lib/partMatchCandidates'
 import { candidateStatuses, documentStatuses, documentMonth, documentSummary, supplierOptions, monthOptions, filterSupplierDocuments, candidateSummary, filterCandidateReviews, reviewPage } from '../lib/supplierReviewModel'
 
@@ -50,7 +51,7 @@ function Pager({page,total,onChange}){
     <span>{page.from}–{page.to} of {total} · Page {page.page}/{page.pageCount}</span>
   </div>
 }
-function DocumentCard({row,numberOfLines}){
+function DocumentCard({row,numberOfLines,onReport}){
   return <article className="dc-card">
     <div className="dc-card-heading"><div><h2>{row.supplier||'Supplier not recorded'}</h2><p>{row.invoice_number?'Invoice '+row.invoice_number:'Invoice number not recorded'} · {displayDate(row.invoice_date)}</p></div><strong>{documentStatuses[row.import_status]||readable(row.import_status)}</strong></div>
     <div className="dc-values"><Field label="Recorded invoice total (Xero)" value={fmtMoney(row.invoice_total,row.currency)}/><Field label="Xero status" value={readable(row.xero_status)}/><Field label="Original attachment" value={row.has_attachment?'Reported in Xero':'Not reported'}/><Field label="Imported part lines with matching Xero ID" value={numberOfLines}/></div>
@@ -59,6 +60,7 @@ function DocumentCard({row,numberOfLines}){
       {row.possible_duplicate&&<p><strong>Possible duplicate — retain until original invoice is checked.</strong></p>}
       {row.needs_reconciliation&&<p><strong>Changed metadata — reconcile with the original before importing.</strong></p>}
       {(row.import_status==='awaiting_original'||row.import_status==='review')&&<p className="dc-footnote">Metadata only. Original invoice contents are not verified here.</p>}
+      <div className="dc-toolbar"><button type="button" onClick={()=>onReport(row.xero_invoice_id,null)}>Record discrepancy</button></div>
       <details><summary>Record details</summary><p className="dc-footnote">Xero record ID: {row.xero_invoice_id}</p><p className="dc-footnote">Last metadata check: {row.last_checked_at?new Date(row.last_checked_at).toLocaleString('en-IE'):'Not recorded'}</p></details>
     </div>
   </article>
@@ -90,6 +92,7 @@ function CandidateCard({purchase,review,salesById,links}){
 
 export default function SupplierReview({active}){
   const [view,setView]=useState('documents')
+  const [reconciliationTarget,setReconciliationTarget]=useState(null)
   const [documents,setDocuments]=useState([])
   const [parts,setParts]=useState({purchases:[],sales:[],matches:[]})
   const [documentState,setDocumentState]=useState('loading')
@@ -147,11 +150,12 @@ export default function SupplierReview({active}){
   const purchaseSuppliers=useMemo(()=>choices(supplierOptions(parts.purchases)),[parts.purchases])
   function setDocumentFilter(field,value){setDf(prev=>({...prev,[field]:value}));setDocPage(1)}
   function setMatchFilter(field,value){setMf(prev=>({...prev,[field]:value}));setMatchPage(1)}
+  function reportCase(documentId,stageId){setReconciliationTarget({documentId,stageId});setView('reconciliation')}
   function reload(){setDocumentState('loading');setPartsState('loading');setRefresh(n=>n+1)}
   if(!active)return null
   return <section aria-label="Supplier invoice review" className="dc-workspace" style={{padding:0}}>
     <div className="dc-card-heading"><div><h2>Supplier invoice review</h2><p>Review metadata and candidate links before importing or confirming parts.</p></div><div className="dc-toolbar"><button type="button" onClick={reload}>Refresh records</button></div></div>
-    <div className="dc-tabs"><button type="button" aria-pressed={view==='documents'} onClick={()=>setView('documents')}>Invoice register</button><button type="button" aria-pressed={view==='matches'} onClick={()=>setView('matches')}>Part matching</button><button type="button" aria-pressed={view==='validation'} onClick={()=>setView('validation')}>Import validation</button><button type="button" aria-pressed={view==='queue'} onClick={()=>setView('queue')}>Import queue</button></div>
+    <div className="dc-tabs"><button type="button" aria-pressed={view==='documents'} onClick={()=>setView('documents')}>Invoice register</button><button type="button" aria-pressed={view==='matches'} onClick={()=>setView('matches')}>Part matching</button><button type="button" aria-pressed={view==='validation'} onClick={()=>setView('validation')}>Import validation</button><button type="button" aria-pressed={view==='queue'} onClick={()=>setView('queue')}>Import queue</button><button type="button" aria-pressed={view==='reconciliation'} onClick={()=>{setReconciliationTarget(null);setView('reconciliation')}}>Reconciliation</button></div>
     {view==='documents'?<>
       {documentState==='loading'?<p role="status">Loading supplier documents…</p>:documentState==='error'?<p role="alert">Could not load supplier documents. Refresh records to retry.</p>:<>
         <div className="dc-values">
@@ -170,7 +174,7 @@ export default function SupplierReview({active}){
           <label>Search reference<input value={df.search} onChange={e=>setDocumentFilter('search',e.target.value)} placeholder="Invoice number or supplier"/></label>
         </div>
         <div className="dc-toolbar"><button type="button" onClick={()=>{setDf(documentFilters);setDocPage(1)}}>Clear filters</button><span>{docs.length} matching records</span></div>
-        {docs.length===0?<p className="dc-empty">No supplier records match these filters.</p>:<><Pager page={docPager} total={docs.length} onChange={setDocPage}/>{docPager.rows.map(row=><DocumentCard key={row.xero_invoice_id} row={row} numberOfLines={partsState==='ready'?documentLines.get(String(row.xero_invoice_id))||0:'—'}/>)}<Pager page={docPager} total={docs.length} onChange={setDocPage}/></>}
+        {docs.length===0?<p className="dc-empty">No supplier records match these filters.</p>:<><Pager page={docPager} total={docs.length} onChange={setDocPage}/>{docPager.rows.map(row=><DocumentCard key={row.xero_invoice_id} row={row} onReport={reportCase} numberOfLines={partsState==='ready'?documentLines.get(String(row.xero_invoice_id))||0:'—'}/>)}<Pager page={docPager} total={docs.length} onChange={setDocPage}/></>}
       </>}
     </>:view==='matches'?<>
       {partsState==='loading'?<p role="status">Loading purchase and sale lines…</p>:partsState==='error'?<p role="alert">Could not load part records. Refresh records to retry.</p>:<>
@@ -193,6 +197,6 @@ export default function SupplierReview({active}){
         <div className="dc-toolbar"><button type="button" onClick={()=>{setMf(matchFilters);setWindowDays(30);setMatchPage(1)}}>Clear filters</button><span>{visibleReviews.length} matching purchase lines</span></div>
         {visibleReviews.length===0?<p className="dc-empty">{parts.purchases.length?'No purchases match these filters.':'No purchase lines have been imported yet.'}</p>:<><Pager page={matchPager} total={visibleReviews.length} onChange={setMatchPage}/>{matchPager.rows.map(review=><CandidateCard key={review.purchase_id} review={review} purchase={purchasesById.get(review.purchase_id)} salesById={salesById} links={linksByPurchase.get(review.purchase_id)||[]}/>)}<Pager page={matchPager} total={visibleReviews.length} onChange={setMatchPage}/></>}
       </>}
-    </>:view==='queue'?<SupplierImportQueue onPosted={reload}/>:<SupplierImportValidation documents={documents} purchases={parts.purchases} contextReady={documentState==='ready'&&partsState==='ready'}/>}
+    </>:view==='queue'?<SupplierImportQueue onPosted={reload} onReport={reportCase}/>:view==='reconciliation'?<SupplierReconciliation documents={documents} documentReady={documentState==='ready'} initialTarget={reconciliationTarget} onFormDone={()=>setReconciliationTarget(null)}/>:<SupplierImportValidation documents={documents} purchases={parts.purchases} contextReady={documentState==='ready'&&partsState==='ready'}/>}
   </section>
 }
