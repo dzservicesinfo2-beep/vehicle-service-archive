@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto'
 const root=new URL('../',import.meta.url)
 const stageFile='supabase/migrations/20261218155027_data_centre_supplier_import_staging.sql'
 const postingFile='supabase/migrations/20261218200414_data_centre_supplier_review_and_gated_posting.sql'
+const reconciliationFile='supabase/migrations/20261218220851_data_centre_supplier_reconciliation.sql'
 const suffix=randomBytes(5).toString('hex')
 const app='dc_sit_'+suffix, priv=app+'_private', auth=app+'_auth'
 const rewrite=sql=>{
@@ -32,7 +33,7 @@ CREATE FUNCTION ${priv}.check_ok(p boolean,label text) RETURNS void LANGUAGE plp
 `
 const fixtureSql=fixture.replaceAll('__TEST_APP__',app).replaceAll('__TEST_PRIVATE__',priv).replaceAll('__TEST_AUTH__',auth)
 if(/\b(?:data_centre_private|public|auth)\./.test(fixtureSql)||/__TEST_(?:APP|PRIVATE|AUTH)__/.test(fixtureSql))throw Error('Unsafe or unrewritten fixture reference')
-const migrationSql=[rewrite(load(stageFile)),rewrite(load(postingFile))]
+const migrationSql=[rewrite(load(stageFile)),rewrite(load(postingFile)),rewrite(load(reconciliationFile))]
 const wrap=(delimiter,sql)=>{
   if(sql.includes(delimiter))throw Error('Unexpected dollar quote delimiter')
   return 'EXECUTE '+delimiter+sql+delimiter+';'
@@ -43,6 +44,7 @@ BEGIN
     ${wrap('$dc_test_bootstrap$',bootstrap)}
     ${wrap('$dc_test_stage$',migrationSql[0])}
     ${wrap('$dc_test_posting$',migrationSql[1])}
+    ${wrap('$dc_test_reconciliation$',migrationSql[2])}
     ${wrap('$dc_test_fixture$',fixtureSql)}
     RAISE SQLSTATE 'PZ001';
   EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL;
