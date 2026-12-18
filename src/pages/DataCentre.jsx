@@ -144,28 +144,144 @@ function EstimateExport({lines}) {
   </section>
 }
 
+
+// Incomplete values are intentionally retained in drafts, not treated as invoice entries.
+function estimateDraftPayload(lines,vehicle,vat) {
+  if(!Array.isArray(lines)||lines.length>100||typeof vehicle!=='string'||vehicle.length>160||typeof vat!=='string'||vat.length>32)return null
+  const ids=new Set(),clean=[]
+  for(const line of lines){
+    if(!line||!['labour','parts'].includes(line.kind))return null
+    const fields={id:180,description:500,quantity:32,price:32,source:500}
+    if(Object.entries(fields).some(([field,max])=>typeof line[field]!=='string'||line[field].length>max))return null
+    if(!line.id||ids.has(line.id))return null
+    ids.add(line.id)
+    clean.push({id:line.id,kind:line.kind,description:line.description,quantity:line.quantity,price:line.price,source:line.source})
+  }
+  const payload={vehicle,vat_rate:vat,lines:clean}
+  // Leave room for JSONB's additional spacing in the database representation.
+  return new TextEncoder().encode(JSON.stringify(payload)).length<=240000?payload:null
+}
+const draftMeta='id,vehicle,revision,updated_at'
+function draftDisplayName(draft) {
+  return (draft.vehicle.trim()||'Untitled estimate')+' · '+new Date(draft.updated_at).toLocaleString('en-IE')
+}
+
 function EstimatePanel({lines,onChange,open,onOpen}) {
   const [vat,setVat]=useState('')
   const [vehicle,setVehicle]=useState('')
+  const [drafts,setDrafts]=useState([])
+  const [draftReady,setDraftReady]=useState(false)
+  const [draftBusy,setDraftBusy]=useState(false)
+  const [draftMessage,setDraftMessage]=useState('')
+  const [draftRefresh,setDraftRefresh]=useState(0)
+  const [selectedDraft,setSelectedDraft]=useState('')
+  const [activeDraft,setActiveDraft]=useState(null)
+  const [savedSnapshot,setSavedSnapshot]=useState('')
+  const payload=estimateDraftPayload(lines,vehicle,vat)
+  const snapshot=payload?JSON.stringify(payload):null
+  const hasContent=lines.length>0||vehicle!==''||vat!==''
+  const dirty=activeDraft?(snapshot===null||snapshot!==savedSnapshot):hasContent
+  useEffect(()=>{
+    if(!open)return
+    let alive=true
+    async function list(){
+      try {
+        const {data,error}=await supabase.from('data_centre_estimate_drafts').select(draftMeta).order('updated_at',{ascending:false}).order('id',{ascending:true}).limit(100)
+        if(error)throw error
+        if(alive){setDrafts(data||[]);setDraftReady(true)}
+      }catch{if(alive){setDraftReady(false);setDraftMessage('Could not load saved drafts. Refresh the list to retry.')}}
+    }
+    list()
+    return()=>{alive=false}
+  },[open,draftRefresh])
+  useEffect(()=>{
+    if(!dirty)return
+    const warn=event=>{event.preventDefault();event.returnValue=''}
+    window.addEventListener('beforeunload',warn)
+    return()=>window.removeEventListener('beforeunload',warn)
+  },[dirty])
+  function updateList(row){setDrafts(prev=>[row,...prev.filter(item=>item.id!==row.id)].slice(0,100))}
+  async function saveDraft(asNew=false){
+    if(draftBusy||!payload||!hasContent)return
+    setDraftBusy(true);setDraftMessage('')
+    const saved=JSON.stringify(payload)
+    try{
+      const dataTable=supabase.from('data_centre_estimate_drafts')
+      const query=activeDraft&&!asNew?dataTable.update(payload).eq('id',activeDraft.id).eq('revision',activeDraft.revision):dataTable.insert(payload)
+      const {data,error}=await query.select(draftMeta).maybeSingle()
+      if(error)throw error
+      if(!data){setDraftMessage('This draft changed or was removed elsewhere. Use Save as new to keep your current work, or reopen the latest version.');return}
+      setActiveDraft(data);setSavedSnapshot(saved);setSelectedDraft(data.id);updateList(data);setDraftRefresh(n=>n+1);setDraftMessage('Draft saved.')
+    }catch{setDraftMessage('Could not save this draft. Your current entries are still on this page.')}
+    finally{setDraftBusy(false)}
+  }
+  async function loadDraft(){
+    if(draftBusy||!selectedDraft)return
+    setDraftBusy(true);setDraftMessage('')
+    try{
+      const {data,error}=await supabase.from('data_centre_estimate_drafts').select(draftMeta+',vat_rate,lines').eq('id',selectedDraft).maybeSingle()
+      if(error||!data)throw error||new Error('Draft unavailable')
+      const loaded=estimateDraftPayload(data.lines,data.vehicle,data.vat_rate)
+      if(!loaded){setDraftMessage('This saved draft could not be read safely. Your current estimate was not changed.');return}
+      // Ask after retrieval so edits made while loading are not silently replaced.
+      if(!window.confirm('Open this saved draft and replace the estimate currently on the page?'))return
+      onChange(loaded.lines);setVehicle(loaded.vehicle);setVat(loaded.vat_rate)
+      const meta={id:data.id,revision:data.revision,vehicle:data.vehicle,updated_at:data.updated_at}
+      setActiveDraft(meta);updateList(meta)
+      setSavedSnapshot(JSON.stringify(loaded));setDraftMessage('Draft opened.')
+    }catch{setDraftMessage('Could not open this draft. Your current estimate is unchanged.')}
+    finally{setDraftBusy(false)}
+  }
+  function newDraft(){
+    if(dirty&&!window.confirm('Start a new estimate and discard the unsaved changes currently on this page?'))return
+    onChange([]);setVehicle('');setVat('');setActiveDraft(null);setSavedSnapshot('');setSelectedDraft('');setDraftMessage('')
+  }
+  async function deleteDraft(){
+    const row=drafts.find(item=>item.id===selectedDraft)
+    if(draftBusy||!row||!window.confirm('Delete this saved estimate draft? This does not delete any invoices or historical records.'))return
+    setDraftBusy(true);setDraftMessage('')
+    try{
+      const {data,error}=await supabase.from('data_centre_estimate_drafts').delete().eq('id',row.id).eq('revision',row.revision).select('id').maybeSingle()
+      if(error||!data)throw error||new Error('Draft changed')
+      setDrafts(prev=>prev.filter(item=>item.id!==row.id));setSelectedDraft('');setDraftRefresh(n=>n+1)
+      if(activeDraft?.id===row.id){setActiveDraft(null);setSavedSnapshot('')}
+      setDraftMessage('Saved draft deleted. Any open estimate entries remain on this page.')
+    }catch{setDraftMessage('Could not delete the draft. It may have changed on another device; refresh the list.')}
+    finally{setDraftBusy(false)}
+  }
   const totals=estimateTotals(lines,vat)
   const money=cents=>cents==null?'—':fmt(cents/100)
   function edit(id,field,value){onChange(prev=>prev.map(line=>line.id===id?{...line,[field]:value}:line))}
   function manual(kind){onChange(prev=>[...prev,{id:'manual:'+crypto.randomUUID(),kind,description:'',quantity:'1',price:'',source:'Manual entry'}])}
   return <article className="dc-card">
-    <div className="dc-card-heading"><div><h2>Repair estimate {lines.length>0?'('+lines.length+' items)':''}</h2><p>Temporary draft · No invoice or historical records changed</p></div><div className="dc-toolbar"><button type="button" aria-expanded={open} onClick={()=>onOpen(!open)}>{open?'Hide draft':'Open draft'}</button></div></div>
+    <div className="dc-card-heading"><div><h2>Repair estimate {lines.length>0?'('+lines.length+' items)':''}</h2><p>Private estimate draft · No invoice or historical records changed</p></div><div className="dc-toolbar"><button type="button" aria-expanded={open} onClick={()=>onOpen(!open)}>{open?'Hide draft':'Open draft'}</button></div></div>
     {open&&<>
-      <div className="dc-filters"><label>Vehicle for this estimate<input value={vehicle} onChange={e=>setVehicle(e.target.value)} placeholder="Make, model, registration"/></label><label>VAT rate (%)<input type="number" min="0" max="100" step="0.01" value={vat} onChange={e=>setVat(e.target.value)} placeholder="Enter applicable rate"/></label></div>
+      <div className="dc-record">
+        <div className="dc-filters"><label>Saved estimates (most recent 100)<select value={selectedDraft} disabled={draftBusy} onChange={e=>setSelectedDraft(e.target.value)}><option value="">Select a saved draft</option>{drafts.map(draft=><option key={draft.id} value={draft.id}>{draftDisplayName(draft)}</option>)}</select></label></div>
+        <div className="dc-toolbar">
+          <button type="button" disabled={draftBusy||!selectedDraft} onClick={loadDraft}>Open saved draft</button>
+          <button type="button" disabled={draftBusy||!payload||!hasContent||!dirty} onClick={()=>saveDraft()}>{activeDraft?'Save changes':'Save draft'}</button>
+          {activeDraft&&<button type="button" disabled={draftBusy||!payload||!hasContent} onClick={()=>saveDraft(true)}>Save as new</button>}
+          <button type="button" disabled={draftBusy} onClick={newDraft}>New draft</button>
+          <button type="button" disabled={draftBusy||!selectedDraft} onClick={deleteDraft}>Delete saved draft</button>
+          <button type="button" disabled={draftBusy} onClick={()=>setDraftRefresh(n=>n+1)}>Refresh saved drafts</button>
+        </div>
+        <p className="dc-footnote">{draftBusy?'Working…':dirty?'Unsaved changes':activeDraft?'Saved draft':'No open saved draft'}{activeDraft?' · Open estimate: '+(activeDraft.vehicle.trim()||'Untitled estimate'):''}{draftReady?'':' · Draft list not loaded'}</p>
+        {!payload&&<p role="status">This draft exceeds the storage limits (100 items, 500 characters per description/reference). Shorten it before saving.</p>}
+        {draftMessage&&<p role="status">{draftMessage}</p>}
+      </div>
+      <div className="dc-filters"><label>Vehicle for this estimate<input maxLength={160} value={vehicle} onChange={e=>setVehicle(e.target.value)} placeholder="Make, model, registration"/></label><label>VAT rate (%)<input type="number" min="0" max="100" step="0.01" value={vat} onChange={e=>setVat(e.target.value)} placeholder="Enter applicable rate"/></label></div>
       <p className="dc-footnote">Confirm all quantities, current hourly rates, VAT and part fitment before quoting. Historical references from another vehicle are comparisons only. Use this estimate for a single VAT rate; quantities for parts start at 1, not the historical invoice quantity. Numbers allow up to four decimal places.</p>
       {lines.map(line=><div key={line.id} className="dc-record">
         <div className="dc-meta"><strong>{line.kind==='labour'?'Labour':'Part'}</strong><span>Reference: {line.source}</span></div>
         <div className="dc-filters">
-          <label>Description<input value={line.description} onChange={e=>edit(line.id,'description',e.target.value)}/></label>
+          <label>Description<input maxLength={500} value={line.description} onChange={e=>edit(line.id,'description',e.target.value)}/></label>
           <label>{line.kind==='labour'?'Hours':'Quantity'}<input type="number" min="0.0001" max="10000" step="any" value={line.quantity} onChange={e=>edit(line.id,'quantity',e.target.value)}/></label>
           <label>{line.kind==='labour'?'Rate per hour excl. VAT (€)':'Unit price excl. VAT (€)'}<input type="number" min="0" max="100000" step="any" value={line.price} onChange={e=>edit(line.id,'price',e.target.value)}/></label>
         </div>
         <div className="dc-toolbar"><strong>Line excl. VAT: {money(estimateLineCents(line))}</strong><button type="button" onClick={()=>onChange(prev=>prev.filter(item=>item.id!==line.id))}>Remove</button></div>
       </div>)}
-      <div className="dc-toolbar"><button type="button" onClick={()=>manual('labour')}>Add labour manually</button><button type="button" onClick={()=>manual('parts')}>Add part manually</button>{lines.length>0&&<button type="button" onClick={()=>{if(window.confirm('Clear this temporary estimate?')){onChange([]);setVehicle('');setVat('')}}}>Clear draft</button>}</div>
+      <div className="dc-toolbar"><button type="button" onClick={()=>manual('labour')}>Add labour manually</button><button type="button" onClick={()=>manual('parts')}>Add part manually</button></div>
       {lines.length>0&&<div className="dc-values">
         <div><small>Labour excl. VAT</small><strong>{totals?money(lines.filter(l=>l.kind==='labour').reduce((s,l)=>s+estimateLineCents(l),0)):'—'}</strong></div>
         <div><small>Parts excl. VAT</small><strong>{totals?money(lines.filter(l=>l.kind==='parts').reduce((s,l)=>s+estimateLineCents(l),0)):'—'}</strong></div>
@@ -176,7 +292,7 @@ function EstimatePanel({lines,onChange,open,onOpen}) {
       {lines.length>0&&!totals&&<p role="status">Complete each item with a description, positive quantity and valid price to calculate the estimate.</p>}
       {totals&&totals.vatCents===null&&<p role="status">Enter the applicable VAT rate to calculate the inclusive total.</p>}
       {lines.length>0&&<EstimateExport key={JSON.stringify(lines.map(({id,kind,description,quantity,price})=>[id,kind,description,quantity,price]))} lines={lines}/>}
-      <p className="dc-footnote">Draft is held only on this page and resets on navigation or reload.</p>
+      <p className="dc-footnote">Select Save draft or Save changes before leaving. Drafts are private to the signed-in account; unsaved edits reset when navigating away or reloading.</p>
     </>}
   </article>
 }
