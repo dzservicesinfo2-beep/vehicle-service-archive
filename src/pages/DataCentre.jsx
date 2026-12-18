@@ -61,6 +61,89 @@ function estimateSource(row,kind) {
   return {id:kind+':'+row.id,kind,description,quantity:String(quantity),price:String(price),source:[row.make,row.model,row.vehicle_year,row.invoice_number?'Invoice '+row.invoice_number:null,row.invoice_date||row.sale_date].filter(Boolean).join(' · ')}
 }
 
+
+// Export only invoice-entry values. No supplier costs, source references or VAT-inclusive prices.
+// Treat descriptions as spreadsheet text even when manually entered or imported from old invoices.
+function spreadsheetDescription(value) {
+  const clean=String(value??'').replace(/[\u0000-\u001f\u007f-\u009f]/g,' ').replace(/\s+/g,' ').trim()
+  return /^[=+\-@]/.test(clean.normalize('NFKC').trimStart())?"'"+clean:clean
+}
+function delimitedCell(value,delimiter) {
+  const text=String(value)
+  return text.includes(delimiter)||text.includes('"')?'"'+text.replace(/"/g,'""')+'"':text
+}
+function invoiceEntryRows(lines,kind='all') {
+  if(!['all','labour','parts'].includes(kind))return null
+  if(!lines.length||lines.some(line=>!['labour','parts'].includes(line.kind)||estimateLineCents(line)===null||!spreadsheetDescription(line.description)))return null
+  const chosen=lines.filter(line=>kind==='all'||line.kind===kind)
+  if(!chosen.length)return null
+  return chosen.map(line=>({
+    type:line.kind==='labour'?'Labour':'Part',
+    description:spreadsheetDescription(line.description),
+    quantity:String(Number(line.quantity)),
+    unitPrice:Number(line.price).toFixed(4).replace(/(\.\d{2})0+$/,'$1').replace(/(\.\d{3})0$/,'$1'),
+    linePrice:(estimateLineCents(line)/100).toFixed(2)
+  }))
+}
+function invoiceEntriesText(lines,kind) {
+  const rows=invoiceEntryRows(lines,kind)
+  if(!rows)return null
+  return rows.map(row=>[row.description,row.quantity,row.unitPrice].map(v=>delimitedCell(v,'\t')).join('\t')).join('\n')
+}
+function invoiceEntriesCsv(lines) {
+  const rows=invoiceEntryRows(lines)
+  if(!rows)return null
+  return '\uFEFF'+[['Type','Description','Hours or quantity','Unit price excl. VAT (EUR)','Line excl. VAT (EUR)'],...rows.map(row=>[row.type,row.description,row.quantity,row.unitPrice,row.linePrice])].map(row=>row.map(v=>delimitedCell(v,',')).join(',')).join('\r\n')+'\r\n'
+}
+
+function EstimateExport({lines}) {
+  const [feedback,setFeedback]=useState('')
+  const [fallbackKind,setFallbackKind]=useState('')
+  const all=invoiceEntryRows(lines)
+  const labour=all&&all.some(row=>row.type==='Labour')
+  const parts=all&&all.some(row=>row.type==='Part')
+  async function copy(kind) {
+    const content=invoiceEntriesText(lines,kind)
+    if(!content)return
+    setFeedback('');setFallbackKind('')
+    try {
+      await navigator.clipboard.writeText(content)
+      setFeedback((kind==='labour'?'Labour':'Parts')+' entries copied.')
+    }catch{
+      setFallbackKind(kind)
+      setFeedback('Clipboard access is unavailable. Select and copy the entries below, or download the CSV.')
+    }
+  }
+  function download() {
+    const content=invoiceEntriesCsv(lines)
+    if(!content)return
+    let url
+    try {
+      url=URL.createObjectURL(new Blob([content],{type:'text/csv;charset=utf-8'}))
+      const anchor=document.createElement('a')
+      anchor.href=url;anchor.download='DZ_Services_Repair_Estimate_Entries.csv'
+      document.body.appendChild(anchor)
+      try{anchor.click()}finally{anchor.remove()}
+      setFeedback('CSV download requested.');setFallbackKind('')
+    }catch{
+      setFeedback('CSV download could not start. Use the copy options instead.')
+    }finally{if(url)setTimeout(()=>URL.revokeObjectURL(url),1000)}
+  }
+  const fallback=fallbackKind?invoiceEntriesText(lines,fallbackKind):null
+  return <section className="dc-record" aria-label="Export estimate">
+    <strong>Invoice entries</strong>
+    <p className="dc-footnote">Copy labour or parts separately as three columns: description, hours / quantity, unit price excl. VAT. The CSV also includes item type and line subtotal. Your invoice spreadsheet calculates VAT separately; no invoice is issued here.</p>
+    <div className="dc-toolbar">
+      <button type="button" disabled={!labour} onClick={()=>copy('labour')}>Copy labour entries</button>
+      <button type="button" disabled={!parts} onClick={()=>copy('parts')}>Copy parts entries</button>
+      <button type="button" disabled={!all} onClick={download}>Download CSV</button>
+    </div>
+    {!all&&<p className="dc-footnote">Complete all estimate lines before exporting.</p>}
+    {feedback&&<p role="status">{feedback}</p>}
+    {fallback&&<div className="dc-filters"><label>Invoice entries to copy<textarea style={{width:'100%',boxSizing:'border-box',font:'inherit'}} readOnly rows={Math.min(10,Math.max(3,lines.length))} value={fallback} onFocus={e=>e.target.select()}/></label></div>}
+  </section>
+}
+
 function EstimatePanel({lines,onChange,open,onOpen}) {
   const [vat,setVat]=useState('')
   const [vehicle,setVehicle]=useState('')
@@ -92,6 +175,7 @@ function EstimatePanel({lines,onChange,open,onOpen}) {
       </div>}
       {lines.length>0&&!totals&&<p role="status">Complete each item with a description, positive quantity and valid price to calculate the estimate.</p>}
       {totals&&totals.vatCents===null&&<p role="status">Enter the applicable VAT rate to calculate the inclusive total.</p>}
+      {lines.length>0&&<EstimateExport key={JSON.stringify(lines.map(({id,kind,description,quantity,price})=>[id,kind,description,quantity,price]))} lines={lines}/>}
       <p className="dc-footnote">Draft is held only on this page and resets on navigation or reload.</p>
     </>}
   </article>
