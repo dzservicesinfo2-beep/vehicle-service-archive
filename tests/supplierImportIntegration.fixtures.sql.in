@@ -6,6 +6,8 @@ DECLARE
   a jsonb; b jsonb; c jsonb; d jsonb; r jsonb; confirmed jsonb:='{"invoice_identity":true,"all_lines":true,"vehicle_and_prices":true}';
   a_stage uuid; b_stage uuid; c_stage uuid; d_stage uuid;
   actual_constraint text;
+  e_id uuid:=gen_random_uuid(); e jsonb; e_stage uuid;
+  case_one uuid:=gen_random_uuid(); case_two uuid:=gen_random_uuid(); case_three uuid:=gen_random_uuid(); case_posted uuid:=gen_random_uuid();
 BEGIN
   INSERT INTO __TEST_AUTH__.users(id,allowed) VALUES(reviewer,true),(not_allowed,false);
   PERFORM set_config('dc_sit.actor','',true);
@@ -114,4 +116,66 @@ BEGIN
   r:=__TEST_APP__.data_centre_finalize_supplier_invoice(c_stage,true);
   PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='imported' AND (r->>'purchase_rows_written')::int=2,'retry after failure posts normally');
   PERFORM __TEST_PRIVATE__.check_ok((SELECT count(*) FROM __TEST_APP__.data_centre_part_purchases)=5 AND (SELECT count(*) FROM __TEST_APP__.data_centre_supplier_import_receipts)=2,'final fixture totals');
+
+  -- Reconciliation regression: the case ledger blocks only the controlled import path.
+  INSERT INTO __TEST_APP__.data_centre_supplier_documents(xero_invoice_id,supplier,invoice_number,invoice_date,currency,invoice_total)
+  VALUES(e_id,'SYNTHETIC TEST SUPPLIER','SIT-E','2026-07-20','EUR',55.35);
+  e:=a||jsonb_build_object('invoice_number','SIT-E','source_document_id','SIT-E','source_sha256',repeat('e',64),'source_file_name','synthetic-e.pdf');
+  PERFORM set_config('dc_sit.actor',not_allowed::text,true);
+  BEGIN
+    PERFORM __TEST_APP__.data_centre_open_supplier_reconciliation(case_one,e_id,NULL,'extraction','Synthetic discrepancy found',NULL);
+    RAISE EXCEPTION 'Non-reviewer case unexpectedly returned';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  PERFORM set_config('dc_sit.actor',reviewer::text,true);
+  r:=__TEST_APP__.data_centre_open_supplier_reconciliation(case_one,e_id,a_stage,'extraction','Synthetic discrepancy found',NULL);
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='review','mismatched register and stage rejected');
+  r:=__TEST_APP__.data_centre_open_supplier_reconciliation(case_one,e_id,NULL,'extraction','Synthetic discrepancy found','synthetic note');
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='opened','register-only case recorded');
+  r:=__TEST_APP__.data_centre_open_supplier_reconciliation(case_one,e_id,NULL,'extraction','Synthetic discrepancy found','synthetic note');
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='already_recorded' AND (r->>'case_id')::uuid=case_one,'opening retry idempotent');
+  r:=__TEST_APP__.data_centre_open_supplier_reconciliation(case_two,e_id,NULL,'extraction','Synthetic discrepancy found','synthetic note');
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='already_recorded' AND (r->>'case_id')::uuid=case_one,'equivalent duplicate case prevented');
+  r:=__TEST_APP__.data_centre_open_supplier_reconciliation(case_one,e_id,NULL,'extraction','Different synthetic issue','synthetic note');
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='conflict','case cannot be overwritten by request retry');
+  r:=__TEST_APP__.data_centre_stage_supplier_invoice(e);
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='review' AND NOT EXISTS(SELECT 1 FROM __TEST_APP__.data_centre_supplier_import_staging WHERE xero_invoice_id=e_id),'open case blocks supplier staging');
+  r:=__TEST_APP__.data_centre_resolve_supplier_reconciliation(case_one,'verified_no_change','Reviewed synthetic discrepancy',NULL,true);
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='review','resolution evidence required');
+  r:=__TEST_APP__.data_centre_resolve_supplier_reconciliation(case_one,'verified_no_change','Reviewed synthetic discrepancy','synthetic original',false);
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='review','resolution confirmation required');
+  r:=__TEST_APP__.data_centre_resolve_supplier_reconciliation(case_one,'verified_no_change','Reviewed synthetic discrepancy','synthetic original',true);
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='resolved','resolution recorded');
+  r:=__TEST_APP__.data_centre_resolve_supplier_reconciliation(case_one,'verified_no_change','Reviewed synthetic discrepancy','synthetic original',true);
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='already_resolved','resolution retry idempotent');
+  r:=__TEST_APP__.data_centre_resolve_supplier_reconciliation(case_one,'source_reconciled','Different resolution attempt','synthetic original',true);
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='conflict','original resolution immutable');
+  r:=__TEST_APP__.data_centre_stage_supplier_invoice(e); e_stage:=(r->>'stage_id')::uuid;
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='staged','cleared case permits normal revalidation');
+
+  r:=__TEST_APP__.data_centre_open_supplier_reconciliation(case_two,e_id,e_stage,'price_or_vat','Synthetic VAT query','synthetic original');
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='opened','staged reconciliation case recorded');
+  r:=__TEST_APP__.data_centre_review_supplier_original(e_stage,repeat('e',64),'synthetic-e.pdf',100,confirmed);
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='review' AND NOT EXISTS(SELECT 1 FROM __TEST_APP__.data_centre_supplier_original_reviews WHERE stage_id=e_stage),'open case blocks original approval');
+  r:=__TEST_APP__.data_centre_resolve_supplier_reconciliation(case_two,'source_reconciled','Source was checked again','synthetic original',true);
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='resolved','staged case resolution recorded');
+  UPDATE __TEST_APP__.data_centre_supplier_documents SET needs_reconciliation=true WHERE xero_invoice_id=e_id;
+  r:=__TEST_APP__.data_centre_review_supplier_original(e_stage,repeat('e',64),'synthetic-e.pdf',100,confirmed);
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='review','cleared case does not override register flag');
+  UPDATE __TEST_APP__.data_centre_supplier_documents SET needs_reconciliation=false WHERE xero_invoice_id=e_id;
+  r:=__TEST_APP__.data_centre_review_supplier_original(e_stage,repeat('e',64),'synthetic-e.pdf',100,confirmed);
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='approved','normal approval after case and source checks');
+  r:=__TEST_APP__.data_centre_open_supplier_reconciliation(case_three,e_id,e_stage,'vehicle','Synthetic vehicle identity query','synthetic original');
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='opened','case raised after approval');
+  r:=__TEST_APP__.data_centre_finalize_supplier_invoice(e_stage,true);
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='review' AND NOT EXISTS(SELECT 1 FROM __TEST_APP__.data_centre_part_purchases WHERE supplier_import_stage_id=e_stage),'open case blocks approved invoice posting');
+  r:=__TEST_APP__.data_centre_resolve_supplier_reconciliation(case_three,'verified_no_change','Original checked unchanged','synthetic original',true);
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='resolved','post-approval query resolved');
+  r:=__TEST_APP__.data_centre_finalize_supplier_invoice(e_stage,true);
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='imported' AND (r->>'purchase_rows_written')::int=2,'normal final posting after verified clearance');
+
+  r:=__TEST_APP__.data_centre_open_supplier_reconciliation(case_posted,a_id,a_stage,'posted_correction','Synthetic posted correction question','synthetic original');
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='opened','posted record can be flagged without financial mutation');
+  PERFORM __TEST_PRIVATE__.check_ok((SELECT count(*) FROM __TEST_APP__.data_centre_part_purchases WHERE supplier_import_stage_id=a_stage)=2 AND (SELECT import_status FROM __TEST_APP__.data_centre_supplier_documents WHERE xero_invoice_id=a_id)='extracted','posted rows and register preserved');
+  PERFORM __TEST_PRIVATE__.check_ok((SELECT count(*) FROM __TEST_APP__.data_centre_supplier_reconciliation_queue WHERE xero_invoice_id=e_id AND status='resolved')=3 AND (SELECT count(*) FROM __TEST_APP__.data_centre_supplier_reconciliation_queue WHERE xero_invoice_id=a_id AND status='open')=1,'history and queue distinguish open and resolved');
+  PERFORM __TEST_PRIVATE__.check_ok((SELECT count(*) FROM __TEST_APP__.data_centre_part_purchases)=7 AND (SELECT count(*) FROM __TEST_APP__.data_centre_supplier_import_receipts)=3,'reconciliation does not create financial rows itself');
 END $fixture$;
