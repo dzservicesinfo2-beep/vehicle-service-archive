@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { optionValues, buildLabourRows, buildPartsRows, groupRows, indexLabourStandards, findLabourStandard } from '../lib/dataCentreModel'
+import SupplierReview from './SupplierReview'
 import './DataCentre.css'
 
 const empty = { make: '', model: '', year: '', search: '', customer: '', registration: '' }
+const emptyPricingRows=[]
 const fmt = (v, currency = 'EUR') => v == null ? '—' : new Intl.NumberFormat('en-IE', {style:'currency',currency}).format(Number(v))
 const hours = v => v == null ? '—' : Number(v).toLocaleString('en-IE', {maximumFractionDigits:4}) + ' h'
 const date = v => v ? new Date(v+'T00:00:00Z').toLocaleDateString('en-IE',{timeZone:'UTC'}) : 'Date not recorded'
@@ -320,6 +322,7 @@ function Record({row,tab,onAdd,estimateIds}) {
 }
 export default function DataCentre() {
   const [tab,setTab]=useState('labour')
+  const [lastPricingTab,setLastPricingTab]=useState('labour')
   const [filters,setFilters]=useState(empty)
   const [data,setData]=useState({labour:[],parts:[],standards:[]})
   const [status,setStatus]=useState('loading')
@@ -338,19 +341,22 @@ export default function DataCentre() {
     return ()=>{active=false}
   },[retry])
   const standardsIndex=useMemo(()=>indexLabourStandards(data.standards),[data.standards])
-  const rows=data[tab]
+  const rows=data[tab]||emptyPricingRows
   const groups=useMemo(()=>groupRows(rows,filters,tab),[rows,filters,tab])
   const allVehicles=useMemo(()=>[...data.labour,...data.parts],[data.labour,data.parts])
   const makeOptions=optionValues(allVehicles,'make',{})
   const modelOptions=optionValues(allVehicles,'model',{make:filters.make})
   const yearOptions=optionValues(allVehicles,'vehicle_year',{make:filters.make,model:filters.model})
-  function chooseTab(next) {setTab(next);setFilters(f=>({...f,search:'',customer:''}))}
+  function chooseTab(next) {setTab(next);if(next!=='supplier'&&next!==lastPricingTab){setLastPricingTab(next);setFilters(f=>({...f,search:'',customer:''}))}}
   function refresh(){setStatus('loading');setData({labour:[],parts:[],standards:[]});setRetry(n=>n+1)}
   return <section className="dc-workspace">
     <div className="dc-tabs" aria-label="Pricing database">
       <button type="button" aria-pressed={tab==='labour'} onClick={()=>chooseTab('labour')}>Labour Data</button>
       <button type="button" aria-pressed={tab==='parts'} onClick={()=>chooseTab('parts')}>Parts Price Data</button>
+      <button type="button" aria-pressed={tab==='supplier'} onClick={()=>chooseTab('supplier')}>Supplier Review</button>
     </div>
+    <SupplierReview active={tab==='supplier'}/>
+    <div hidden={tab==='supplier'} style={{display:tab==='supplier'?'none':'contents'}}>
     <div className="dc-filters">
       <Filter label="Make" value={filters.make} options={makeOptions} onChange={make=>setFilters(f=>({...f,make,model:'',year:''}))}/>
       <Filter label="Model (optional)" value={filters.model} options={modelOptions} onChange={model=>setFilters(f=>({...f,model,year:''}))}/>
@@ -369,5 +375,6 @@ export default function DataCentre() {
       {tab==='parts'&&unmatchedSales?.length>0&&<details><summary>Unmatched sales ({unmatchedSales.length})</summary>{unmatchedSales.map(row=><Record key={'unmatched:'+row.id} row={row} tab={tab} onAdd={addEstimate} estimateIds={estimateIds}/>)}</details>}
     </article>)}
     <p className="dc-footnote">{tab==='labour'?'Historical billed hours are not actual mechanic working hours. Owner-approved standards are shown separately when available. Model-wide standards are not measured times for every vehicle year.':'Selling prices appear only where a sale has been recorded. Unmatched sales remain separate from purchase history. Credit notes are excluded from the price guide. Prices are per unit; use the excluding-VAT price in an invoice that calculates VAT separately. Recorded quantity refers to the historical invoice, not the quantity required on another vehicle. Missing VAT information is not estimated.'} Missing values are shown as —.</p>
+    </div>
   </section>
 }
