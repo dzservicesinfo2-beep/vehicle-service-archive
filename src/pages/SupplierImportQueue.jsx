@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { inspectSupplierOriginal, readyForOriginalReview, originalReviewPayload, readOriginalReviewOutcome, readPostingOutcome } from '../lib/supplierOriginalReview'
 import { supabase } from '../lib/supabase'
+import SupplierRevisionForm from './SupplierRevisionForm'
 
 const PAGE_SIZE=10
 const shown=v=>v===null||v===undefined||String(v).trim()===''?'Not recorded':String(v)
@@ -61,12 +62,13 @@ function ReviewControls({row,review,receipt,postingEnabled,held,onRefresh,onPost
   </details>
 }
 
-function QueueInvoice({row,review,receipt,postingEnabled,held,onRefresh,onPosted,onReport}){
+function QueueInvoice({row,review,receipt,postingEnabled,held,cases,onRefresh,onPosted,onReport,onRevised}){
   const invoice=row.invoice_payload||{},assessment=row.server_assessment||{}
   const lines=Array.isArray(assessment.proposed_rows)?assessment.proposed_rows:[]
   return <article className="dc-card">
-    <div className="dc-card-heading"><div><h2>{shown(invoice.supplier)}</h2><p>{shown(invoice.invoice_number)} · {shown(invoice.invoice_date)}</p></div><strong>{receipt?'Posted':held?'Reconciliation hold':review?'Original review recorded':'Original verification pending'}</strong></div>
+    <div className="dc-card-heading"><div><h2>{shown(invoice.supplier)}</h2><p>{shown(invoice.invoice_number)} · {shown(invoice.invoice_date)}</p></div><strong>{!row.is_current?'Superseded':receipt?'Posted':held?'Reconciliation hold':review?'Original review recorded':'Original verification pending'}</strong></div>
     <div className="dc-values">
+      <Field label="Revision" value={row.revision_no}/>
       <Field label="Printed net" value={money(invoice.invoice_total_ex_vat,invoice.currency)}/>
       <Field label="Printed VAT" value={money(invoice.invoice_total_vat,invoice.currency)}/>
       <Field label="Printed gross" value={money(invoice.invoice_total_inc_vat,invoice.currency)}/>
@@ -75,6 +77,7 @@ function QueueInvoice({row,review,receipt,postingEnabled,held,onRefresh,onPosted
       <Field label="Staged" value={row.staged_at?new Date(row.staged_at).toLocaleString('en-IE'):'Not recorded'}/>
     </div>
     <p className="dc-footnote">Source: {shown(invoice.source_file_name)} · Register ID: {row.xero_invoice_id}</p>
+    {row.revision_no>1&&<div className="dc-record"><strong>Correction history</strong><p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{row.revision_note}</p><p className="dc-footnote">Evidence: {shown(row.revision_evidence_reference)} · Case: {row.revision_case_id}</p><p className="dc-footnote">Prior revision: {row.supersedes_stage_id}</p></div>}
     <details><summary>Proposed purchase rows ({lines.length})</summary>
       {lines.map((part,i)=><div className="dc-record" key={part.source_line_ref||i}>
         <strong>{shown(part.part_name)}</strong>{part.supplier_part_number&&<p className="dc-footnote">Supplier part number: {part.supplier_part_number}</p>}
@@ -95,14 +98,17 @@ function QueueInvoice({row,review,receipt,postingEnabled,held,onRefresh,onPosted
     </details>
     <details><summary>Original-document reference</summary><p className="dc-footnote">Source system: {shown(invoice.source_system)} · Document ID: {shown(invoice.source_document_id)}</p><p style={{overflowWrap:'anywhere'}} className="dc-footnote">Extracted file fingerprint: {row.source_sha256}</p><p className="dc-footnote">A staged fingerprint is not proof of original-file verification.</p></details>
     {held&&receipt&&<p><strong>Open reconciliation case — posted rows remain unchanged.</strong></p>}
-    <div className="dc-toolbar"><button type="button" onClick={()=>onReport(row.xero_invoice_id,row.id)}>Record discrepancy</button></div>
-    <ReviewControls row={row} review={review} receipt={receipt} postingEnabled={postingEnabled} held={held} onRefresh={onRefresh} onPosted={onPosted}/>
+    {!row.is_current?<div className="dc-record"><strong>Historical revision — no further approval or posting</strong><p className="dc-footnote">Superseded by {row.superseded_by_stage_id}. {review?'An original review was recorded for this version and is retained for audit only.':'No original approval was recorded for this version.'}</p></div>:<>
+      <div className="dc-toolbar"><button type="button" onClick={()=>onReport(row.xero_invoice_id,row.id)}>Record discrepancy</button></div>
+      {held&&!receipt&&<SupplierRevisionForm row={row} cases={cases} onRevised={onRevised}/>}
+      <ReviewControls row={row} review={review} receipt={receipt} postingEnabled={postingEnabled} held={held} onRefresh={onRefresh} onPosted={onPosted}/>
+    </>}
   </article>
 }
 export default function SupplierImportQueue({onPosted=()=>{},onReport=()=>{}}){
-  const [page,setPage]=useState(1),[refresh,setRefresh]=useState(0),[filter,setFilter]=useState('')
+  const [page,setPage]=useState(1),[refresh,setRefresh]=useState(0),[filter,setFilter]=useState(''),[scope,setScope]=useState('current'),[notice,setNotice]=useState('')
   const [result,setResult]=useState({key:'',status:'loading',rows:[],count:0})
-  const key=JSON.stringify([page,refresh,filter])
+  const key=JSON.stringify([page,refresh,filter,scope])
   const active=result.key===key
   const status=active?result.status:'loading'
   const total=active?result.count:0
@@ -110,7 +116,8 @@ export default function SupplierImportQueue({onPosted=()=>{},onReport=()=>{}}){
     let cancelled=false
     async function read(){
       try{
-        let query=supabase.from('data_centre_supplier_import_staging').select('id,xero_invoice_id,source_sha256,invoice_payload,server_assessment,staged_at',{count:'exact'})
+        let query=supabase.from('data_centre_supplier_import_revision_queue').select('id,xero_invoice_id,source_sha256,invoice_payload,server_assessment,staged_at,revision_no,supersedes_stage_id,revision_case_id,revision_note,revision_evidence_reference,superseded_by_stage_id,is_current',{count:'exact'})
+        if(scope==='current'||scope==='history')query=query.eq('is_current',scope==='current')
         if(filter.trim())query=query.ilike('invoice_payload->>supplier','%'+filter.trim().replace(/[\\%_]/g,'\\$&')+'%')
         const {data,error,count}=await query.order('staged_at',{ascending:false}).order('id',{ascending:false}).range((page-1)*PAGE_SIZE,page*PAGE_SIZE-1)
         if(error||!Array.isArray(data)||!Number.isInteger(count))throw Error('Queue unavailable')
@@ -120,23 +127,24 @@ export default function SupplierImportQueue({onPosted=()=>{},onReport=()=>{}}){
           ids.length?supabase.from('data_centre_supplier_original_reviews').select('stage_id,original_file_name,reviewed_at').in('stage_id',ids):Promise.resolve({data:[]}),
           ids.length?supabase.from('data_centre_supplier_import_receipts').select('stage_id,posted_at,purchase_row_count').in('stage_id',ids):Promise.resolve({data:[]}),
           supabase.rpc('data_centre_supplier_import_posting_status'),
-          registerIds.length?supabase.from('data_centre_supplier_reconciliation_queue').select('xero_invoice_id',{count:'exact'}).in('xero_invoice_id',registerIds).eq('status','open'):Promise.resolve({data:[],count:0})
+          registerIds.length?supabase.from('data_centre_supplier_reconciliation_queue').select('id,xero_invoice_id,category,details',{count:'exact'}).in('xero_invoice_id',registerIds).eq('status','open'):Promise.resolve({data:[],count:0})
         ])
         if(reviews.error||receipts.error||holds.error||!Array.isArray(holds.data)||holds.count!==holds.data.length||!Array.isArray(reviews.data)||!Array.isArray(receipts.data))throw Error('Review receipts unavailable')
-        if(!cancelled)setResult({key,status:'ready',rows:data,count,reviews:Object.fromEntries(reviews.data.map(r=>[r.stage_id,r])),receipts:Object.fromEntries(receipts.data.map(r=>[r.stage_id,r])),postingEnabled:!gate.error&&gate.data===true,heldIds:new Set(holds.data.map(h=>h.xero_invoice_id))})
+        if(!cancelled)setResult({key,status:'ready',rows:data,count,reviews:Object.fromEntries(reviews.data.map(r=>[r.stage_id,r])),receipts:Object.fromEntries(receipts.data.map(r=>[r.stage_id,r])),postingEnabled:!gate.error&&gate.data===true,heldIds:new Set(holds.data.map(h=>h.xero_invoice_id)),casesByRegister:holds.data.reduce((out,c)=>{(out[c.xero_invoice_id]||=([])).push(c);return out},{})})
       }catch{if(!cancelled)setResult({key,status:'error',rows:[],count:0})}
     }
     const timer=setTimeout(read,filter?250:0)
     return()=>{cancelled=true;clearTimeout(timer)}
-  },[key,page,filter])
+  },[key,page,filter,scope])
   return <div className="dc-card">
     <div className="dc-card-heading"><div><h2>Supplier import queue</h2><p>Server-checked invoices, original reviews and posting receipts.</p></div></div>
-    <p className="dc-footnote">Review the original file before approving an invoice. Posting is a separate transaction and remains locked until rollout testing is complete.</p>
-    <div className="dc-filters"><label>Filter by supplier<input value={filter} maxLength={120} onChange={e=>{setFilter(e.target.value);setPage(1)}} placeholder="Supplier name"/></label></div>
-    <div className="dc-toolbar"><button type="button" onClick={()=>{setFilter('');setPage(1);setRefresh(n=>n+1)}}>Reset and refresh</button></div>
+    <p className="dc-footnote">Review the original file before approving an invoice. Corrections create new revisions rather than overwriting evidence. Posting remains locked until rollout testing is complete.</p>
+    <div className="dc-filters"><label>Revision view<select value={scope} onChange={e=>{setScope(e.target.value);setPage(1);setNotice('')}}><option value="current">Current versions</option><option value="history">Superseded history</option><option value="all">All revisions</option></select></label><label>Filter by supplier<input value={filter} maxLength={120} onChange={e=>{setFilter(e.target.value);setPage(1)}} placeholder="Supplier name"/></label></div>
+    <div className="dc-toolbar"><button type="button" onClick={()=>{setFilter('');setScope('current');setNotice('');setPage(1);setRefresh(n=>n+1)}}>Reset and refresh</button></div>
+    {notice&&<p role="status">{notice}</p>}
     {status==='loading'?<p role="status">Loading private queue…</p>:status==='error'?<p role="alert">Could not load the queue. Refresh to retry.</p>:<>
       <div className="dc-toolbar"><button type="button" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>Previous</button><button type="button" disabled={page*PAGE_SIZE>=total} onClick={()=>setPage(p=>p+1)}>Next</button><span>{total?((page-1)*PAGE_SIZE+1)+'–'+Math.min(page*PAGE_SIZE,total):'0'} of {total}</span></div>
-      {result.rows.length?result.rows.map(row=><QueueInvoice key={row.id} row={row} review={result.reviews[row.id]} receipt={result.receipts[row.id]} postingEnabled={result.postingEnabled} held={result.heldIds.has(row.xero_invoice_id)} onReport={onReport} onRefresh={()=>setRefresh(n=>n+1)} onPosted={onPosted}/>):<p className="dc-empty">{filter?'No staged invoices match this supplier.':'No invoices are staged yet.'}</p>}
+      {result.rows.length?result.rows.map(row=><QueueInvoice key={row.id} row={row} review={result.reviews[row.id]} receipt={result.receipts[row.id]} postingEnabled={result.postingEnabled} held={result.heldIds.has(row.xero_invoice_id)} cases={result.casesByRegister[row.xero_invoice_id]||[]} onReport={onReport} onRevised={data=>{setNotice('Revision '+data.revision_no+' is recorded. Resolve the open case after checking corrected data, then record a fresh original review.');setScope('current');setPage(1);setRefresh(n=>n+1)}} onRefresh={()=>setRefresh(n=>n+1)} onPosted={onPosted}/>):<p className="dc-empty">{filter?'No invoice revisions match this supplier.':scope==='history'?'No superseded revisions.':'No invoices are staged yet.'}</p>}
     </>}
   </div>
 }
