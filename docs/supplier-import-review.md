@@ -1,6 +1,6 @@
 # Controlled supplier review and posting
 
-Current state: review checkpoint implemented; final posting gate is OFF. Do not enable posting until an authenticated Data Centre user has tested the workflow using genuine original documents, and the complete atomic posting/rollback path has passed isolated integration testing.
+Current state: review checkpoint implemented; final posting gate is OFF. Do not enable posting until an authenticated Data Centre user has tested the workflow using genuine original documents, and the authenticated and concurrent-write checks have passed. The rollback-only synthetic transaction regression has passed.
 
 The browser compares the selected original file with the staged SHA-256, then an authorized reviewer compares invoice identity, every printed line and all vehicle/price fields. The browser uploads only the fingerprint, filename, byte count and attestation, not the original itself. This is a reviewer attestation, not independent server-side verification.
 
@@ -8,4 +8,10 @@ Review and posting are separate. The posting RPC accepts only the staged ID and 
 
 The gate is a private database setting, deliberately not changeable by the browser. The no-policy RLS advisory for that private control table is intentional (deny client access). Legacy purchase rows remain editable under their current policy, but reserved auto-import provenance is not writable by client roles. Correction/supersession of reviewed and imported invoices needs a separate reviewed workflow.
 
-Verification so far: browser helper tests, database schema and permission checks, no-session RPC rejection, closed gate, and unchanged existing row counts. Real file review, signed-in API testing, concurrent writes, full posting and forced rollback still need integration testing. No actual original reviews or imports have been performed.
+Verification so far: all 20 browser helper tests, database schema and permission checks, no-session RPC rejection, closed gate, and unchanged existing row counts. Preview build for `ea227ea8` is READY.
+
+## Transaction regression (18 December 2026)
+
+36 synthetic checks passed, including repeated stage/review/post retries, fingerprint mismatch, missing checklist and posting confirmation, locked posting, changed register and existing purchase references, two exact imported part rows with purchase-cost and part-number provenance, exclusion of a delivery charge, matched register and receipt, deliberately forced receipt failure rolling back both purchase rows and register update, and successful retry. The tests use schema-only clones and synthetic identities, with the exact two migrations rewritten to disposable schemas inside a rollback-only database subtransaction. No actual users, documents, sales or purchase rows are copied or modified. The test gate is enabled only in the isolated fixture. After rollback, zero test schemas remained, and the live gate remained false (758 register records, 720 sales, one purchase, zero stages/reviews/receipts).
+
+The repeatable harness is `tests/supplierImportIntegration.mjs` with `tests/supplierImportIntegration.fixtures.sql.in`. Generate the test SQL with Node from the checked-in migrations; the fixture template is not executable directly. Prefer a disposable development database when available. Run only the generated rollback-only harness with administrative authorization. The fixture identity is not a real signed-in session. Genuine original-file verification, signed-in API/browser testing, simultaneous posting/reconciliation tests, and controlled rollout are still outstanding. No actual original reviews or imports have been performed.
