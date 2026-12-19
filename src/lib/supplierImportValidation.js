@@ -1,5 +1,6 @@
 // Validates structured extraction output only. Never imports or modifies invoices.
 // Monetary checks use fixed-point arithmetic and preserve the original extracted values.
+import {validateSupplierHandoff} from './supplierReviewHandoff.js'
 const MAX_DOCUMENTS=1000, MAX_LINES=10000, MAX_LINES_PER_DOCUMENT=300
 export const importLineTypes=['part','surcharge','delivery','labour','overhead','discount','other']
 const text=v=>typeof v==='string'?v.trim():''
@@ -95,6 +96,8 @@ export function validateSupplierBatch(batch,documents=[],purchases=[]){
   const invoices=batch.invoices
   if(!invoices.length||invoices.length>MAX_DOCUMENTS||invoices.reduce((n,r)=>n+(Array.isArray(r?.lines)?r.lines.length:0),0)>MAX_LINES)
     return {results:[],batchIssues:[issue('error','batch_limit','Use 1–1,000 invoices and no more than 10,000 lines per batch.')]}
+  const handoff=validateSupplierHandoff(batch,documents)
+  if(handoff.issues.length)return {results:[],batchIssues:handoff.issues}
   const byInvoice=new Map(),bySource=new Map(),byHash=new Map(),metaByInvoice=new Map(),metaById=new Map(),priorByInvoice=new Map(),priorBySource=new Map()
   for(const [i,r] of invoices.entries()){
     if(!isObject(r))continue
@@ -165,7 +168,7 @@ export function validateSupplierBatch(batch,documents=[],purchases=[]){
     const status=issues.some(x=>x.severity==='error')?'blocked':issues.some(x=>x.severity==='review')?'review':partLines?'validation_passed':'non_parts'
     return {index:i,invoice:r,issues,status,partLines,nonPartLines,metadataMatches:candidates.length,existingPurchases:prior.size}
   })
-  return {results,batchIssues}
+  return {results,batchIssues,...(handoff.summary?{handoff:handoff.summary}:{})}
 }
 export function supplierValidationSummary(report){
   const results=report?.results||[]
@@ -181,3 +184,4 @@ export const supplierExtractionExample={schema_version:1,invoices:[{
   lines:[{line_ref:'page-1-line-1',line_type:'part',description:'Example replacement part',part_number:'EXAMPLE-PART',registration:'241-D-12345',make:'Ford',model:'Transit',vehicle_year:2024,quantity:'2',unit_ex_vat:'50.00',vat_rate:'23',line_ex_vat:'100.00',line_vat:'23.00',line_inc_vat:'123.00'},
     {line_ref:'page-1-line-2',line_type:'surcharge',description:'Example separately billed charge',quantity:'1',unit_ex_vat:'20.00',vat_rate:'23',line_ex_vat:'20.00',line_vat:'4.60',line_inc_vat:'24.60'}]
 }]}
+

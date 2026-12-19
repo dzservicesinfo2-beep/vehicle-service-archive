@@ -111,14 +111,14 @@ export default function SupplierImportValidation({documents,purchases,contextRea
   function exportReport(){
     if(!report)return
     try{
-      downloadJson({schema_version:1,source_file:loaded.name,original_verification:'not_performed',purchase_rows_written:0,staging_outcomes:outcomes,summary,batch_issues:report.batchIssues,
+      downloadJson({schema_version:1,source_file:loaded.name,original_verification:'not_performed',purchase_rows_written:0,staging_outcomes:outcomes,summary,batch_issues:report.batchIssues,offline_review_handoff:report.handoff?loaded.data.review_handoff:null,
         invoices:report.results.map(r=>({index:r.index,supplier:scalar(r.invoice?.supplier),invoice_number:scalar(r.invoice?.invoice_number),source_file:scalar(r.invoice?.source_file_name),status:r.status,part_lines:r.partLines,non_part_lines:r.nonPartLines,register_candidates:r.metadataMatches,issues:r.issues}))},'DZ_Services_Supplier_Validation_Report.json')
       setMessage('Validation report download requested.')
     }catch{setMessage('Could not start the report download.')}
   }
   return <div className="dc-card">
     <div className="dc-card-heading"><div><h2>Validate extracted invoices</h2><p>Check structured invoice data before any purchase lines are imported.</p></div></div>
-    <p className="dc-footnote">This preview accepts the JSON produced by a future original-invoice extraction step, not the Hubdoc ZIP or PDFs themselves. Validation is local. Only when you choose to stage passing candidates are their extracted values submitted to the private review queue. The original file fingerprint is not verified against its bytes here.</p>
+    <p className="dc-footnote">This preview accepts structured extraction batches, including the locally prepared original and vehicle review handoff, not the Hubdoc ZIP or PDFs themselves. Validation is local. Only when you choose to stage passing candidates are their extracted values submitted to the private review queue. The original file fingerprint is not verified against its bytes here.</p>
     <div className="dc-filters"><label>Extracted invoice batch (JSON)<input ref={inputRef} type="file" accept=".json,application/json" onChange={selectFile} disabled={staging}/></label></div>
     <div className="dc-toolbar"><button type="button" onClick={example}>Download extraction format example</button><button type="button" onClick={clear} disabled={staging||(!reading&&!loaded&&!message)}>Clear validation</button>{report&&<button type="button" onClick={exportReport}>Download validation report</button>}</div>
     {message&&<p role="status">{message}</p>}
@@ -126,6 +126,7 @@ export default function SupplierImportValidation({documents,purchases,contextRea
     {loaded&&!contextReady&&<p role="status">Waiting for the supplier register and purchase records. Refresh records if loading failed. Validation is not run without this context.</p>}
     {report&&<>
       <p className="dc-footnote">File: {loaded.name} · Original-document verification and final import are pending.</p>
+      {report.handoff&&<p className="dc-footnote"><strong>Offline review handoff:</strong> {report.handoff.invoices} invoices · {report.handoff.partLines} reported exact archive comparisons. Vehicle snapshot: {report.handoff.archiveGeneratedAt}. These local checks are not authenticated evidence; the original and server approval remain separate.</p>}
       {report.batchIssues.length>0&&<div role="alert"><IssueList issues={report.batchIssues}/></div>}
       <div className="dc-values">
         <Value label="Extracted invoices" value={summary.invoices}/>
@@ -157,3 +158,4 @@ export default function SupplierImportValidation({documents,purchases,contextRea
     </>}
   </div>
 }
+

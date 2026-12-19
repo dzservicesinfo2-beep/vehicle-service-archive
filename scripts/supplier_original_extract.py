@@ -230,7 +230,7 @@ def review_packet(doc, pages):
         "register_candidate": {**doc, "register_gross": str(monetary(doc["register_gross"]))},
         "transcript": pages, "field_candidates": hints, "possible_line_rows": rows,
         "review": {"original_visually_checked": False,
-                   "invoice": {key: None for key in INVOICE_HEADERS},
+                   "invoice": {key: None for key in (*INVOICE_HEADERS, "document_kind")},
                    "lines": [],
                    "line_template": {key: None for key in LINE_HEADERS},
                    "field_evidence": {}, "notes": ""},
