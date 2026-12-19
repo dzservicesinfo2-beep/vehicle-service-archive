@@ -38,7 +38,7 @@ export function monitoringMonths(rows,current=dublinMonth(),start='2026-05'){
 }
 export function monitorSummary(rows){
   const count=Object.fromEntries(Object.keys(monitorStatuses).map(k=>[k,0]))
-  const result={total:rows.length,counts:count,needsAttention:0,receiptRecords:0,duplicateEvidence:0,incompleteIdentity:0,attachmentNotReported:0,openCases:0}
+  const result={total:rows.length,counts:count,needsAttention:0,receiptRecords:0,duplicateEvidence:0,incompleteIdentity:0,attachmentNotReported:0,lifecycleBlocked:0,openCases:0}
   for(const row of rows){
     if(Object.hasOwn(count,row.monitor_status))count[row.monitor_status]++
     else throw Error('Unknown monitor status. Refresh the dashboard.')
@@ -47,6 +47,7 @@ export function monitorSummary(rows){
     if(row.possible_duplicate===true||Number(row.same_reference_records)>1)result.duplicateEvidence++
     if(row.register_identity_incomplete===true)result.incompleteIdentity++
     if(row.has_attachment===false)result.attachmentNotReported++
+    if(row.source_lifecycle_blocked===true)result.lifecycleBlocked++
     result.openCases+=Number(row.open_case_count)||0
   }
   return result
@@ -69,8 +70,9 @@ export function monitorFilter(rows,{month='',supplier='',status='',search=''}={}
     if(status==='attention'&&!attentionStatuses.has(row.monitor_status))return false
     if(status==='no_attachment'&&row.has_attachment!==false)return false
     if(status==='duplicate_evidence'&&!(row.possible_duplicate===true||Number(row.same_reference_records)>1))return false
+    if(status==='lifecycle_blocked'&&row.source_lifecycle_blocked!==true)return false
     if(status==='incomplete_identity'&&row.register_identity_incomplete!==true)return false
-    if(status&&!['attention','no_attachment','duplicate_evidence','incomplete_identity'].includes(status)&&row.monitor_status!==status)return false
+    if(status&&!['attention','no_attachment','duplicate_evidence','incomplete_identity','lifecycle_blocked'].includes(status)&&row.monitor_status!==status)return false
     if(q&&![row.supplier,row.invoice_number,row.xero_invoice_id].some(v=>normalize(v).includes(q)))return false
     return true
   }).sort((a,b)=>text(b.invoice_date).localeCompare(text(a.invoice_date))||text(a.supplier).localeCompare(text(b.supplier))||text(a.invoice_number).localeCompare(text(b.invoice_number),undefined,{numeric:true})||text(a.xero_invoice_id).localeCompare(text(b.xero_invoice_id)))
@@ -85,13 +87,13 @@ function csvCell(value, numeric=false){
   return '"'+s.replaceAll('"','""')+'"'
 }
 export function monitorCsv(rows){
-  const header=['Register ID','Supplier','Invoice number','Invoice date','Currency','Xero invoice total','Import status','Current revision','Receipt recorded','Receipt part rows','Open reconciliation cases','Duplicate evidence','Incomplete identity','Xero attachment reported']
+  const header=['Register ID','Supplier','Invoice number','Invoice date','Currency','Xero invoice total','Import status','Current revision','Receipt recorded','Receipt part rows','Open reconciliation cases','Duplicate evidence','Incomplete identity','Xero attachment reported','Xero status','Source lifecycle blocked']
   return [header.map(v=>csvCell(v)).join(','),...rows.map(r=>[
     csvCell(r.xero_invoice_id),csvCell(r.supplier),csvCell(r.invoice_number),csvCell(r.invoice_date),csvCell(r.currency),
     csvCell(r.invoice_total!=null&&Number.isFinite(Number(r.invoice_total))?r.invoice_total:'',true),csvCell(monitorStatuses[r.monitor_status]),
     csvCell(r.revision_no,true),csvCell(r.receipt_stage_id?'Yes':'No'),csvCell(r.receipt_purchase_rows,true),csvCell(r.open_case_count,true),
     csvCell(r.possible_duplicate||Number(r.same_reference_records)>1?'Yes':'No'),csvCell(r.register_identity_incomplete?'Yes':'No'),
-    csvCell(r.has_attachment===true?'Yes':r.has_attachment===false?'Not reported':'Unknown')
+    csvCell(r.has_attachment===true?'Yes':r.has_attachment===false?'Not reported':'Unknown'),csvCell(r.xero_status),csvCell(r.source_lifecycle_blocked===true?'Yes':r.source_lifecycle_blocked===false?'No':'Unknown')
   ].join(','))].join('\r\n')
 }
 
