@@ -15,13 +15,30 @@ const searchAliases=[
 export function matchesPricingSearch(row,query) {
   const q=searchText(query);
   if(!q)return true;
-  const fields=[row.label,row.original_description].map(searchText);
+  const fields=[row.label,row.original_description,row.supplier_part_number].map(searchText);
   // Only expand a complete known synonym, so position, size and model qualifiers are not dropped.
   const variants=searchAliases.find(a=>a.includes(q))||[q];
   return variants.some(v=>fields.some(f=>(' '+f+' ').includes(' '+v+' ')||f.includes(v)));
 }
 
 function registrationKey(v) { return String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g,'') }
+// Exact linkage is stricter than the forgiving registration search box.
+export function exactRegistrationKey(value){
+  if(typeof value!=='string'||value.length>80||! /^[A-Za-z0-9][A-Za-z0-9 -]*[A-Za-z0-9]$/.test(value.replace(/^ +| +$/g,'')))return null;
+  const key=value.toUpperCase().replace(/[ -]/g,'');
+  return /^[A-Z0-9]{5,15}$/.test(key)&&/[A-Z]/.test(key)&&/[0-9]/.test(key)?key:null;
+}
+const knownLabel=v=>!!norm(v)&&!['unknown','n/a','not recorded','-','unassigned'].includes(norm(v));
+export function isIdentifiedVehicle(row){
+  return !!row&&['matched','invoice_only'].includes(row.vehicle_match_status)&&knownLabel(row.make)&&knownLabel(row.model)&&!!exactRegistrationKey(row.registration);
+}
+const validYear=v=>Number.isInteger(Number(v))&&v!=null&&v!==''&&Number(v)>=1886&&Number(v)<=2200;
+const validDate=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+export function approvedLabourChecklist(reviews){
+  if(!Array.isArray(reviews))return null;
+  const latest=reviews.filter(r=>r&&validDate(r.approved_on)).sort((a,b)=>b.approved_on.localeCompare(a.approved_on)||String(b.id??'').localeCompare(String(a.id??'')))[0];
+  return latest?.decision==='approved_as_presented'&&Number.isInteger(latest.task_count)&&latest.task_count>0?latest:null;
+}
 
 export function normalisePartName(v) {
   const name=String(v??'').trim().replace(/\s+/g,' ');
@@ -54,7 +71,7 @@ export function indexLabourStandards(standards) {
   return index;
 }
 export function findLabourStandard(row,index) {
-  if(row.guide_excluded||!norm(row.make)||!norm(row.model)||!norm(row.repair_description)||['conflict','unassigned'].includes(row.vehicle_match_status))return null;
+  if(row.guide_excluded||!isIdentifiedVehicle(row)||!norm(row.repair_description))return null;
   const exact=row.vehicle_year==null?null:index.get(standardKey(row,row.vehicle_year));
   // A withdrawn year-specific standard suppresses fallback until reviewed.
   const selected=exact||index.get(standardKey(row,null));
@@ -64,32 +81,54 @@ export function findLabourStandard(row,index) {
 
 function isInvoice(r) { return (!r.document_kind||r.document_kind==='invoice') }
 
-function positiveQuantity(v) { return v!=null&&v!==''&&Number.isFinite(Number(v))&&Number(v)>0?Number(v):null }
-
-export function buildPartsRows(purchases,sales,matches) {
+// Four-decimal fixed-point quantities keep allocation exact.
+function quantityUnits(v){
+  if(typeof v!=='number'&&typeof v!=='string')return null;
+  const text=String(v).trim();
+  if(!/^\d+(?:\.\d{1,4})?$/.test(text)||text.length>24)return null;
+  const [whole,fraction='']=text.split('.');
+  const scaled=BigInt(whole)*10000n+BigInt(fraction.padEnd(4,'0'));
+  return scaled>0n&&scaled<=999999999999n?scaled:null;
+}
+const numberQuantity=q=>Number(q)/10000;
+function validLink(p,s,m){
+  return !!p&&!!s&&['manual','verified_import'].includes(m.match_method)&&typeof m.match_evidence==='string'&&!!m.match_evidence.trim()&&
+    isIdentifiedVehicle(p)&&isIdentifiedVehicle(s)&&exactRegistrationKey(p.registration)===exactRegistrationKey(s.registration)&&
+    norm(p.make)===norm(s.make)&&norm(p.model)===norm(s.model)&&
+    (!validYear(p.vehicle_year)||!validYear(s.vehicle_year)||Number(p.vehicle_year)===Number(s.vehicle_year))&&
+    /^[A-Z]{3}$/.test(p.currency||'')&&p.currency===s.currency&&validDate(p.purchase_date)&&validDate(s.sale_date)&&p.purchase_date<=s.sale_date&&
+    norm(p.part_name)&&norm(p.part_name)===norm(s.part_name);
+}
+export function buildPartsRows(purchases,sales,matches){
   const pp=purchases.filter(isInvoice),ss=sales.filter(isInvoice);
   const bySale=new Map(ss.map(s=>[s.id,s])),byP=new Map(pp.map(p=>[p.id,p]));
-  const pairs=new Set(), links=[];
-  for(const m of matches) {
-    const p=byP.get(m.purchase_id),s=bySale.get(m.sale_id);
-    if(!p||!s||!['manual','verified_import'].includes(m.match_method))continue;
-    const pk=registrationKey(p.registration),sk=registrationKey(s.registration);
-    if(pk&&sk&&pk!==sk)continue;
-    if(p.vehicle_match_status==='conflict'||s.vehicle_match_status==='conflict')continue;
-    const key=JSON.stringify([p.id,s.id]);if(pairs.has(key))continue;pairs.add(key);
-    const q=positiveQuantity(m.matched_quantity);
-    if(m.matched_quantity!=null&&q===null)continue;
-    if(q===null&&(positiveQuantity(p.quantity)!==null||positiveQuantity(s.quantity)!==null))continue;
+  const pairCounts=new Map(),links=[];
+  for(const m of matches){
+    const key=JSON.stringify([m.purchase_id,m.sale_id]);
+    pairCounts.set(key,(pairCounts.get(key)||0)+1);
+  }
+  for(const m of matches){
+    const p=byP.get(m.purchase_id),s=bySale.get(m.sale_id),key=JSON.stringify([m.purchase_id,m.sale_id]);
+    if(pairCounts.get(key)!==1||!validLink(p,s,m))continue;
+    const q=quantityUnits(m.matched_quantity),pq=quantityUnits(p.quantity),sq=quantityUnits(s.quantity);
+    if(q===null||pq===null||sq===null||q>pq||q>sq)continue;
     links.push({p,s,q});
   }
-  const pTotals=new Map(),sTotals=new Map(),pCounts=new Map(),sCounts=new Map(),pUnknown=new Set(),sUnknown=new Set();
-  for(const {p,s,q} of links){pTotals.set(p.id,(pTotals.get(p.id)||0)+(q||0));sTotals.set(s.id,(sTotals.get(s.id)||0)+(q||0));pCounts.set(p.id,(pCounts.get(p.id)||0)+1);sCounts.set(s.id,(sCounts.get(s.id)||0)+1);if(q===null){pUnknown.add(p.id);sUnknown.add(s.id)}}
-  const badP=new Set(pp.filter(p=>(positiveQuantity(p.quantity)!==null&&(pTotals.get(p.id)||0)>Number(p.quantity)+0.00001)||(pUnknown.has(p.id)&&(pCounts.get(p.id)||0)>1)).map(p=>p.id));
-  const badS=new Set(ss.filter(s=>(positiveQuantity(s.quantity)!==null&&(sTotals.get(s.id)||0)>Number(s.quantity)+0.00001)||(sUnknown.has(s.id)&&(sCounts.get(s.id)||0)>1)).map(s=>s.id));
-  const byPurchase=new Map(),allocated=new Map(),linked=new Set();
-  for(const {p,s,q} of links){if(badP.has(p.id)||badS.has(s.id))continue;const list=byPurchase.get(p.id)||[];list.push({...s,matched_quantity:q});byPurchase.set(p.id,list);linked.add(s.id);allocated.set(s.id,(allocated.get(s.id)||0)+(q||0))}
+  const pTotals=new Map(),sTotals=new Map();
+  for(const {p,s,q} of links){pTotals.set(p.id,(pTotals.get(p.id)||0n)+q);sTotals.set(s.id,(sTotals.get(s.id)||0n)+q)}
+  const badP=new Set(pp.filter(p=>quantityUnits(p.quantity)!==null&&(pTotals.get(p.id)||0n)>quantityUnits(p.quantity)).map(p=>p.id));
+  const badS=new Set(ss.filter(s=>quantityUnits(s.quantity)!==null&&(sTotals.get(s.id)||0n)>quantityUnits(s.quantity)).map(s=>s.id));
+  const byPurchase=new Map(),allocated=new Map();
+  for(const {p,s,q} of links){
+    if(badP.has(p.id)||badS.has(s.id))continue;
+    const list=byPurchase.get(p.id)||[];list.push({...s,matched_quantity:numberQuantity(q)});byPurchase.set(p.id,list);
+    allocated.set(s.id,(allocated.get(s.id)||0n)+q);
+  }
   const result=pp.map(p=>({...p,label:normalisePartName(p.part_name),date:p.purchase_date,kind:'purchase',sales:(byPurchase.get(p.id)||[]).sort((a,b)=>newest({...a,date:a.sale_date},{...b,date:b.sale_date}))}));
-  for(const s of ss){const total=positiveQuantity(s.quantity),remaining=total===null?null:Math.max(0,total-(allocated.get(s.id)||0));if(!linked.has(s.id)||(remaining!==null&&remaining>0.00001))result.push({...s,label:normalisePartName(s.part_name),date:s.sale_date,kind:'sale-only',unmatched_quantity:remaining,sales:[s]})}
+  for(const s of ss){
+    const total=quantityUnits(s.quantity),used=allocated.get(s.id)||0n,remaining=total===null?null:total-used;
+    if(used===0n||(remaining!==null&&remaining>0n))result.push({...s,label:normalisePartName(s.part_name),date:s.sale_date,kind:'sale-only',unmatched_quantity:remaining===null?null:numberQuantity(remaining),sales:[s]});
+  }
   return result;
 }
 
@@ -97,8 +136,10 @@ export function groupRows(rows,filters,kind) {
   const groups=new Map();
   for(const r of rows){
     if(!matchesVehicle(r,filters)||!matchesPricingSearch(r,filters.search)||(kind==='labour'&&filters.customer&&r.customer_type!==filters.customer)||(filters.registration&&!registrationKey(r.registration).includes(registrationKey(filters.registration))))continue;
-    const complete=norm(r.make)&&norm(r.model)&&r.vehicle_year&&!['conflict','unassigned'].includes(r.vehicle_match_status);
-    const key=JSON.stringify([norm(r.make),norm(r.model),r.vehicle_year??null,norm(r.label),kind==='labour'?r.customer_type??null:null,complete?null:(r.vehicle_match_status==='conflict'?'conflict:':'')+(registrationKey(r.registration)||r.id)]);
+    const complete=isIdentifiedVehicle(r)&&validYear(r.vehicle_year);
+    // Supplier-specific codes remain separate evidence, not proof of interchangeability.
+    const partIdentity=kind==='parts'&&norm(r.supplier_part_number)?[norm(r.supplier),norm(r.supplier_part_number)]:null;
+    const key=JSON.stringify([norm(r.make),norm(r.model),r.vehicle_year??null,norm(r.label),kind==='labour'?r.customer_type??null:null,r.currency??null,partIdentity,complete?null:(r.vehicle_match_status==='conflict'?'conflict:':'')+(exactRegistrationKey(r.registration)||r.id)]);
     const items=groups.get(key)||[];items.push(r);groups.set(key,items)
   }
   return [...groups.entries()].map(([key,items])=>{
@@ -110,3 +151,4 @@ export function groupRows(rows,filters,kind) {
     return {key,latest:items[0],history:items.slice(1),unmatchedSales:[]}
   }).sort((a,b)=>[a.latest.label,a.latest.make,a.latest.model,a.latest.vehicle_year].join(' ').localeCompare([b.latest.label,b.latest.make,b.latest.model,b.latest.vehicle_year].join(' '),undefined,{numeric:true}))
 }
+
