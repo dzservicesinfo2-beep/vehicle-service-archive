@@ -11,6 +11,7 @@ const reconciliationFile='supabase/migrations/20261218220851_data_centre_supplie
 const revisionFile='supabase/migrations/20261218222209_data_centre_supplier_extraction_revisions.sql'
 const monitorFile='supabase/migrations/20261218223106_data_centre_supplier_import_monitor.sql'
 const syncFile='supabase/migrations/20261219013939_data_centre_supplier_sync_intake.sql'
+const scheduledFile='supabase/migrations/20261219014712_data_centre_supplier_scheduled_retrieval.sql'
 const suffix=randomBytes(5).toString('hex')
 const app='dc_sit_'+suffix, priv=app+'_private', auth=app+'_auth'
 const rewrite=sql=>{
@@ -36,7 +37,7 @@ CREATE FUNCTION ${priv}.check_ok(p boolean,label text) RETURNS void LANGUAGE plp
 `
 const fixtureSql=fixture.replaceAll('__TEST_APP__',app).replaceAll('__TEST_PRIVATE__',priv).replaceAll('__TEST_AUTH__',auth)
 if(/\b(?:data_centre_private|public|auth)\./.test(fixtureSql)||/__TEST_(?:APP|PRIVATE|AUTH)__/.test(fixtureSql))throw Error('Unsafe or unrewritten fixture reference')
-const migrationSql=[rewrite(load(stageFile)),rewrite(load(postingFile)),rewrite(load(reconciliationFile)),rewrite(load(revisionFile)),rewrite(load(monitorFile)),rewrite(load(syncFile))]
+const migrationSql=[rewrite(load(stageFile)),rewrite(load(postingFile)),rewrite(load(reconciliationFile)),rewrite(load(revisionFile)),rewrite(load(monitorFile)),rewrite(load(syncFile)),rewrite(load(scheduledFile))]
 const wrap=(delimiter,sql)=>{
   if(sql.includes(delimiter))throw Error('Unexpected dollar quote delimiter')
   return 'EXECUTE '+delimiter+sql+delimiter+';'
@@ -51,6 +52,7 @@ BEGIN
     ${wrap('$dc_test_revision$',migrationSql[3])}
     ${wrap('$dc_test_monitor$',migrationSql[4])}
     ${wrap('$dc_test_sync_intake$',migrationSql[5])}
+    ${wrap('$dc_test_scheduled$',migrationSql[6])}
     ${wrap('$dc_test_fixture$',fixtureSql)}
     RAISE SQLSTATE 'PZ001';
   EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL;
