@@ -9,6 +9,7 @@ const stageFile='supabase/migrations/20261218155027_data_centre_supplier_import_
 const postingFile='supabase/migrations/20261218200414_data_centre_supplier_review_and_gated_posting.sql'
 const reconciliationFile='supabase/migrations/20261218220851_data_centre_supplier_reconciliation.sql'
 const revisionFile='supabase/migrations/20261218222209_data_centre_supplier_extraction_revisions.sql'
+const monitorFile='supabase/migrations/20261218223106_data_centre_supplier_import_monitor.sql'
 const suffix=randomBytes(5).toString('hex')
 const app='dc_sit_'+suffix, priv=app+'_private', auth=app+'_auth'
 const rewrite=sql=>{
@@ -34,7 +35,7 @@ CREATE FUNCTION ${priv}.check_ok(p boolean,label text) RETURNS void LANGUAGE plp
 `
 const fixtureSql=fixture.replaceAll('__TEST_APP__',app).replaceAll('__TEST_PRIVATE__',priv).replaceAll('__TEST_AUTH__',auth)
 if(/\b(?:data_centre_private|public|auth)\./.test(fixtureSql)||/__TEST_(?:APP|PRIVATE|AUTH)__/.test(fixtureSql))throw Error('Unsafe or unrewritten fixture reference')
-const migrationSql=[rewrite(load(stageFile)),rewrite(load(postingFile)),rewrite(load(reconciliationFile)),rewrite(load(revisionFile))]
+const migrationSql=[rewrite(load(stageFile)),rewrite(load(postingFile)),rewrite(load(reconciliationFile)),rewrite(load(revisionFile)),rewrite(load(monitorFile))]
 const wrap=(delimiter,sql)=>{
   if(sql.includes(delimiter))throw Error('Unexpected dollar quote delimiter')
   return 'EXECUTE '+delimiter+sql+delimiter+';'
@@ -47,6 +48,7 @@ BEGIN
     ${wrap('$dc_test_posting$',migrationSql[1])}
     ${wrap('$dc_test_reconciliation$',migrationSql[2])}
     ${wrap('$dc_test_revision$',migrationSql[3])}
+    ${wrap('$dc_test_monitor$',migrationSql[4])}
     ${wrap('$dc_test_fixture$',fixtureSql)}
     RAISE SQLSTATE 'PZ001';
   EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL;
@@ -58,3 +60,4 @@ END $dc_test_outer$;
 SELECT 'ALL integration assertions passed; disposable schemas rolled back' AS result;
 `
 process.stdout.write(output)
+
