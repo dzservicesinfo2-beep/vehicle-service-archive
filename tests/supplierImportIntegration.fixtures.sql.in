@@ -6,6 +6,8 @@ DECLARE
   a jsonb; b jsonb; c jsonb; d jsonb; r jsonb; confirmed jsonb:='{"invoice_identity":true,"all_lines":true,"vehicle_and_prices":true}';
   a_stage uuid; b_stage uuid; c_stage uuid; d_stage uuid;
   actual_constraint text;
+  g_id uuid:=gen_random_uuid(); h_id uuid:=gen_random_uuid(); i_id uuid:=gen_random_uuid(); j_id uuid:=gen_random_uuid(); k_id uuid:=gen_random_uuid(); l_id uuid:=gen_random_uuid(); m_id uuid:=gen_random_uuid();
+  h jsonb; i jsonb; h_stage uuid; i_stage uuid;
   f_id uuid:=gen_random_uuid(); f jsonb; f_changed jsonb; f_latest jsonb; f_stage uuid; f_second uuid; f_third uuid;
   f_case uuid:=gen_random_uuid(); posted_revision_case uuid:=gen_random_uuid();
   e_id uuid:=gen_random_uuid(); e jsonb; e_stage uuid;
@@ -247,4 +249,42 @@ BEGIN
   r:=__TEST_APP__.data_centre_revise_supplier_invoice(f_third,posted_revision_case,jsonb_set(f_latest,'{lines,1,description}','"New posted description"'::jsonb),'Correction of posted invoice','synthetic original');
   PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='review' AND (SELECT count(*) FROM __TEST_APP__.data_centre_supplier_import_revision_queue WHERE xero_invoice_id=f_id)=3,'posted invoice version cannot be replaced');
   PERFORM __TEST_PRIVATE__.check_ok((SELECT count(*) FROM __TEST_APP__.data_centre_part_purchases)=9 AND (SELECT count(*) FROM __TEST_APP__.data_centre_supplier_import_receipts)=4,'only current approved correction adds actual test parts');
+
+  -- Monitor regression: one register record even with multiple revisions or reconciliation cases.
+  PERFORM __TEST_PRIVATE__.check_ok((SELECT count(*) FROM __TEST_APP__.data_centre_supplier_import_monitor)=(SELECT count(*) FROM __TEST_APP__.data_centre_supplier_documents),'monitor has exactly one row per register ID');
+  PERFORM __TEST_PRIVATE__.check_ok((SELECT count(*) FROM __TEST_APP__.data_centre_supplier_import_monitor WHERE xero_invoice_id=f_id AND current_stage_id=f_third AND revision_no=3 AND monitor_status='posted_review')=1,'posted latest revision and open case shown once');
+  PERFORM __TEST_PRIVATE__.check_ok((SELECT monitor_status FROM __TEST_APP__.data_centre_supplier_import_monitor WHERE xero_invoice_id=c_id)='posted','healthy receipt classified as posted');
+  PERFORM __TEST_PRIVATE__.check_ok((SELECT monitor_status FROM __TEST_APP__.data_centre_supplier_import_monitor WHERE xero_invoice_id=b_id)='reconciliation','changed register needs reconciliation');
+  PERFORM __TEST_PRIVATE__.check_ok((SELECT monitor_status FROM __TEST_APP__.data_centre_supplier_import_monitor WHERE xero_invoice_id=d_id)='legacy_review','existing purchase without receipt needs reconciliation, not confirmed posted');
+
+  INSERT INTO __TEST_APP__.data_centre_supplier_documents(xero_invoice_id,supplier,invoice_number,invoice_date,currency,invoice_total,import_status,has_attachment)
+  VALUES(g_id,'SYNTHETIC TEST SUPPLIER','SIT-G','2026-08-03','EUR',55.35,'awaiting_original',false),
+        (h_id,'SYNTHETIC TEST SUPPLIER','SIT-H','2026-07-20','EUR',55.35,'awaiting_original',true),
+        (i_id,'SYNTHETIC TEST SUPPLIER','SIT-I','2026-07-20','EUR',55.35,'awaiting_original',true),
+        (j_id,'SYNTHETIC TEST SUPPLIER','SIT-J','2026-09-01','EUR',15.00,'excluded',true),
+        (k_id,'SYNTHETIC TEST SUPPLIER',NULL,NULL,'EUR',10.00,'awaiting_original',false),
+        (l_id,'SYNTHETIC TEST SUPPLIER','SIT-DUP','2026-09-02','EUR',20.00,'awaiting_original',true),
+        (m_id,'SYNTHETIC TEST SUPPLIER','SIT-DUP','2026-09-02','EUR',20.00,'awaiting_original',true);
+  PERFORM __TEST_PRIVATE__.check_ok(EXISTS(SELECT 1 FROM __TEST_APP__.data_centre_supplier_import_monitor WHERE xero_invoice_id=g_id AND monitor_status='awaiting_extraction' AND invoice_month='2026-08' AND NOT has_attachment),'awaiting extraction distinguished from attachment indicator');
+  PERFORM __TEST_PRIVATE__.check_ok(EXISTS(SELECT 1 FROM __TEST_APP__.data_centre_supplier_import_monitor WHERE xero_invoice_id=j_id AND monitor_status='excluded' AND receipt_stage_id IS NULL),'excluded is not posted');
+  PERFORM __TEST_PRIVATE__.check_ok(EXISTS(SELECT 1 FROM __TEST_APP__.data_centre_supplier_import_monitor WHERE xero_invoice_id=k_id AND monitor_status='reconciliation' AND invoice_month IS NULL AND register_identity_incomplete),'unknown date retained and missing identity flagged');
+  PERFORM __TEST_PRIVATE__.check_ok((SELECT count(*) FROM __TEST_APP__.data_centre_supplier_import_monitor WHERE xero_invoice_id IN(l_id,m_id) AND monitor_status='reconciliation' AND same_reference_records=2)=2,'duplicate reference detected without a register flag');
+  h:=a||jsonb_build_object('invoice_number','SIT-H','source_document_id','SIT-H','source_sha256',repeat('1',64),'source_file_name','synthetic-h.pdf');
+  i:=a||jsonb_build_object('invoice_number','SIT-I','source_document_id','SIT-I','source_sha256',repeat('2',64),'source_file_name','synthetic-i.pdf');
+  r:=__TEST_APP__.data_centre_stage_supplier_invoice(h); h_stage:=(r->>'stage_id')::uuid;
+  r:=__TEST_APP__.data_centre_stage_supplier_invoice(i); i_stage:=(r->>'stage_id')::uuid;
+  r:=__TEST_APP__.data_centre_review_supplier_original(h_stage,repeat('1',64),'synthetic-h.pdf',100,confirmed);
+  PERFORM __TEST_PRIVATE__.check_ok((SELECT monitor_status FROM __TEST_APP__.data_centre_supplier_import_monitor WHERE xero_invoice_id=h_id)='approved','approved record not counted as posted');
+  PERFORM __TEST_PRIVATE__.check_ok((SELECT monitor_status FROM __TEST_APP__.data_centre_supplier_import_monitor WHERE xero_invoice_id=i_id)='awaiting_review','staged record awaiting original review');
+  UPDATE __TEST_APP__.data_centre_supplier_documents SET invoice_total=56.35 WHERE xero_invoice_id=h_id;
+  PERFORM __TEST_PRIVATE__.check_ok(EXISTS(SELECT 1 FROM __TEST_APP__.data_centre_supplier_import_monitor WHERE xero_invoice_id=h_id AND current_stage_metadata_conflict AND monitor_status='reconciliation'),'stale approved extraction flagged even without explicit register flag');
+  UPDATE __TEST_APP__.data_centre_supplier_documents SET invoice_total=55.35 WHERE xero_invoice_id=h_id;
+  -- Test-only mismatch in recorded purchase provenance; restore immediately inside the isolated fixture.
+  UPDATE __TEST_APP__.data_centre_part_purchases SET supplier_register_id=g_id WHERE supplier_import_stage_id=c_stage AND supplier_part_number='SIT-P1';
+  PERFORM __TEST_PRIVATE__.check_ok(EXISTS(SELECT 1 FROM __TEST_APP__.data_centre_supplier_import_monitor WHERE xero_invoice_id=c_id AND monitor_status='posted_review' AND receipt_integrity_conflict),'receipt-to-purchase count mismatch flagged');
+  UPDATE __TEST_APP__.data_centre_part_purchases SET supplier_register_id=c_id WHERE supplier_import_stage_id=c_stage AND supplier_part_number='SIT-P1';
+  PERFORM __TEST_PRIVATE__.check_ok((SELECT monitor_status FROM __TEST_APP__.data_centre_supplier_import_monitor WHERE xero_invoice_id=c_id)='posted','correct linked receipt evidence restored');
+  PERFORM __TEST_PRIVATE__.check_ok((SELECT count(*) FROM __TEST_APP__.data_centre_supplier_import_monitor)=(SELECT count(DISTINCT xero_invoice_id) FROM __TEST_APP__.data_centre_supplier_documents),'no join multiplication across receipts, cases, stages or reference group');
+  PERFORM __TEST_PRIVATE__.check_ok((SELECT count(*) FROM __TEST_APP__.data_centre_part_purchases)=9,'monitor reads do not write purchases');
 END $fixture$;
+
