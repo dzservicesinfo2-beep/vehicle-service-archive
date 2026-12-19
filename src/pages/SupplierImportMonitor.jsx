@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase'
 import { monitorStatuses, monitoringMonths, monthLabel, monitorSummary, monitorMonthly, monitorSuppliers, monitorFilter, verifyMonitorRows, monitorCsv, dublinMonth } from '../lib/supplierImportMonitor'
 
 const PAGE=25, BATCH=250
-const FIELDS='xero_invoice_id,supplier,invoice_number,invoice_date,invoice_month,currency,invoice_total,import_status,has_attachment,possible_duplicate,needs_reconciliation,last_checked_at,same_reference_records,current_stage_id,revision_no,staged_at,original_reviewed_at,receipt_stage_id,receipt_posted_at,receipt_purchase_rows,verified_stage_purchase_rows,linked_purchase_rows,reference_purchase_rows,xero_source_rows,open_case_count,register_identity_incomplete,current_stage_metadata_conflict,receipt_integrity_conflict,monitor_status'
+const FIELDS='xero_invoice_id,supplier,invoice_number,invoice_date,invoice_month,currency,invoice_total,import_status,has_attachment,possible_duplicate,needs_reconciliation,last_checked_at,same_reference_records,current_stage_id,revision_no,staged_at,original_reviewed_at,receipt_stage_id,receipt_posted_at,receipt_purchase_rows,verified_stage_purchase_rows,linked_purchase_rows,reference_purchase_rows,xero_source_rows,open_case_count,register_identity_incomplete,current_stage_metadata_conflict,receipt_integrity_conflict,monitor_status,xero_status,source_lifecycle_blocked'
 const shown=v=>v==null||String(v).trim()===''?'Not recorded':String(v)
 const cellStyle={padding:'9px 10px',borderBottom:'1px solid rgba(127,127,127,.23)',textAlign:'right',whiteSpace:'nowrap'}
 const leftCell={...cellStyle,textAlign:'left'}
@@ -36,6 +36,7 @@ function OverviewTable({entries,kind,selected,onSelect}){
 }
 function RegisterCard({row,onReport,onQueue}){
   const flags=[
+    row.source_lifecycle_blocked?'Xero lifecycle not eligible for controlled import: '+shown(row.xero_status):null,
     row.possible_duplicate||Number(row.same_reference_records)>1?'Possible duplicate or repeated supplier reference':null,
     row.register_identity_incomplete?'Incomplete register identity (invoice reference, date, supplier or amount)':null,
     row.needs_reconciliation?'Register requires reconciliation':null,
@@ -47,7 +48,7 @@ function RegisterCard({row,onReport,onQueue}){
   ].filter(Boolean)
   return <article className="dc-card">
     <div className="dc-card-heading"><div><h2>{shown(row.supplier)} · {shown(row.invoice_number)}</h2><p>{shown(row.invoice_date)}</p></div><strong>{monitorStatuses[row.monitor_status]}</strong></div>
-    <div className="dc-values"><Field label="Xero total" value={money(row)}/><Field label="Revision" value={row.revision_no}/><Field label="Original review recorded" value={row.original_reviewed_at?'Yes':'No'}/><Field label="Posting receipt" value={row.receipt_stage_id?'Recorded':'Not recorded'}/>{row.receipt_stage_id&&<Field label="Receipt part rows" value={row.receipt_purchase_rows}/>}</div>
+    <div className="dc-values"><Field label="Xero total" value={money(row)}/><Field label="Xero status" value={row.xero_status}/><Field label="Revision" value={row.revision_no}/><Field label="Original review recorded" value={row.original_reviewed_at?'Yes':'No'}/><Field label="Posting receipt" value={row.receipt_stage_id?'Recorded':'Not recorded'}/>{row.receipt_stage_id&&<Field label="Receipt part rows" value={row.receipt_purchase_rows}/>}</div>
     {flags.length>0&&<ul>{flags.map(flag=><li key={flag}>{flag}</li>)}</ul>}
     <div className="dc-toolbar"><button type="button" onClick={()=>onReport(row.xero_invoice_id,row.current_stage_id||null)}>Record discrepancy</button>{row.current_stage_id&&<button type="button" onClick={onQueue}>Import queue</button>}</div>
   </article>
@@ -99,14 +100,14 @@ export default function SupplierImportMonitor({refreshKey,onReport=()=>{},onQueu
       </div>
       <div className="dc-record">
         <strong>Evidence indicators</strong>
-        <div className="dc-values"><Field label="Posting receipts recorded" value={summary.receiptRecords}/><Field label="Possible duplicate / repeated reference" value={summary.duplicateEvidence}/><Field label="Incomplete invoice identity" value={summary.incompleteIdentity}/><Field label="Xero attachment not reported" value={summary.attachmentNotReported}/><Field label="Open reconciliation cases" value={summary.openCases}/></div>
+        <div className="dc-values"><Field label="Posting receipts recorded" value={summary.receiptRecords}/><Field label="Possible duplicate / repeated reference" value={summary.duplicateEvidence}/><Field label="Incomplete invoice identity" value={summary.incompleteIdentity}/><Field label="Xero attachment not reported" value={summary.attachmentNotReported}/><Field label="Open reconciliation cases" value={summary.openCases}/><Field label="Blocked by Xero status" value={summary.lifecycleBlocked}/></div>
         <p className="dc-footnote">Indicators can overlap. “Needs attention” includes disputed, legacy purchase evidence, and posted-with-discrepancy records. A receipt can exist for a record needing attention.</p>
       </div>
       <h2>Monthly coverage</h2><p className="dc-footnote">Select a month to filter the summary and invoice list. The table shows months since May 2026 for the chosen supplier.</p>
       <OverviewTable entries={monthly} kind="month" selected={month} onSelect={m=>changeMonth(month===m?'':m)}/>
       <details className="dc-record"><summary>Supplier breakdown ({supplierSummary.length})</summary><p className="dc-footnote">Select a supplier to filter the summary. Breakdown uses the selected invoice month.</p><OverviewTable entries={supplierSummary} kind="supplier" selected={supplier} onSelect={s=>changeSupplier(supplier===s?'':s)}/></details>
       <h2>Register detail</h2>
-      <div className="dc-filters"><label>Status or evidence<select value={status} onChange={e=>{setStatus(e.target.value);setPage(1)}}><option value="">All</option><option value="attention">Needs attention</option><option value="duplicate_evidence">Possible duplicate / repeated reference</option><option value="incomplete_identity">Incomplete invoice identity</option><option value="no_attachment">Xero attachment not reported</option>{Object.entries(monitorStatuses).map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label><label>Search supplier or reference<input value={search} maxLength={160} onChange={e=>{setSearch(e.target.value);setPage(1)}} placeholder="Supplier or invoice number"/></label></div>
+      <div className="dc-filters"><label>Status or evidence<select value={status} onChange={e=>{setStatus(e.target.value);setPage(1)}}><option value="">All</option><option value="attention">Needs attention</option><option value="duplicate_evidence">Possible duplicate / repeated reference</option><option value="incomplete_identity">Incomplete invoice identity</option><option value="no_attachment">Xero attachment not reported</option><option value="lifecycle_blocked">Blocked by Xero status</option>{Object.entries(monitorStatuses).map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label><label>Search supplier or reference<input value={search} maxLength={160} onChange={e=>{setSearch(e.target.value);setPage(1)}} placeholder="Supplier or invoice number"/></label></div>
       <div className="dc-toolbar"><button type="button" disabled={!visible.length} onClick={exportRows}>Export filtered records (CSV)</button><button type="button" disabled={pageNow<=1} onClick={()=>setPage(pageNow-1)}>Previous</button><button type="button" disabled={pageNow>=pages} onClick={()=>setPage(pageNow+1)}>Next</button><span>{visible.length?((pageNow-1)*PAGE+1)+'–'+Math.min(pageNow*PAGE,visible.length):'0'} of {visible.length}</span></div>
       {message&&<p role="status">{message}</p>}
       {pageRows.length?pageRows.map(row=><RegisterCard key={row.xero_invoice_id} row={row} onReport={onReport} onQueue={onQueue}/>):<p className="dc-empty">No register records match these filters.</p>}
