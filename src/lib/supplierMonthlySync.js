@@ -59,3 +59,14 @@ export function planSupplierMonthlySync(pull,register,expectedRegisterCount){
   const statusCounts={};for(const row of incoming.values()){const s=row.xero_status||'UNKNOWN';statusCounts[s]=(statusCounts[s]||0)+1}
   return {schemaVersion:1,month:pull.month,first:pull.first,through:pull.through,sourceCoverage:'unverified',sourceRows:incoming.size,registerRows:existing.size,counts,statusCounts,fetchTimes:pull.fetchTimes,records,withIssues:records.filter(r=>r.issues.length).length,canApply:false}
 }
+
+// Only the already-normalised minimal source metadata is submitted to the audit RPC.
+export function syncRunPayload(pull){
+  if(!pull||pull.sourceCoverage!=='unverified'||!Array.isArray(pull.rows)||pull.reportedCount!==pull.rows.length||!Array.isArray(pull.fetchTimes))throw Error('A valid source comparison is required.')
+  return {p_account:pull.accountId,p_first:pull.first,p_through:pull.through,p_count:pull.reportedCount,p_times:pull.fetchTimes,p_rows:[...index(pull.rows,'Source pull').values()]}
+}
+export function verifySyncRunReceipt(receipt,pull){
+  if(!receipt||!['recorded','already_recorded'].includes(receipt.status)||!UUID.test(receipt.run_id||'')||receipt.source_coverage!=='unverified'||receipt.purchase_rows_written!==0||receipt.source_count!==pull.reportedCount||!Number.isInteger(receipt.register_count)||receipt.register_count<0||!receipt.counts||typeof receipt.counts!=='object'||Array.isArray(receipt.counts)||Object.entries(receipt.counts).some(([k,v])=>!Object.hasOwn(syncStatuses,k)||!Number.isInteger(v)||v<0))throw Error('Audit receipt could not be verified. Reload history before retrying.')
+  const c=receipt.counts;if((c.new_record||0)+(c.changed||0)+(c.unchanged||0)!==receipt.source_count||(c.not_returned||0)>receipt.register_count)throw Error('Audit receipt counts did not reconcile.')
+  return receipt
+}
