@@ -93,7 +93,22 @@ export default function Dashboard({
   openCustomerManagement,
   openServiceReminders,
   isAdmin = false,
+  userId,
 }) {
+  const [dataCentreAccess, setDataCentreAccess] = useState(false)
+  useEffect(() => {
+    let active = true
+    async function check() {
+      if (!userId) return
+      try {
+        const { data, error } = await supabase.from('data_centre_access').select('user_id').eq('user_id', userId).maybeSingle()
+        if (active) setDataCentreAccess(!error && data?.user_id === userId)
+      } catch { if (active) setDataCentreAccess(false) }
+    }
+    check()
+    window.addEventListener('focus', check)
+    return () => { active = false; window.removeEventListener('focus', check) }
+  }, [userId])
   const [vehicles, setVehicles] = useState([])
   const [customers, setCustomers] = useState([])
   const [visits, setVisits] = useState([])
@@ -384,6 +399,7 @@ export default function Dashboard({
             >
               Service Reminders
             </button>
+            {dataCentreAccess && <button type="button" className="dashboard-secondary-action" onClick={() => window.location.assign('/data-centre')}>Data Centre</button>}
           </div>
         </section>
 

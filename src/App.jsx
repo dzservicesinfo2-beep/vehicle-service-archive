@@ -10,6 +10,7 @@ import CustomerManagement from './pages/CustomerManagement'
 import ServiceReminders from './pages/ServiceReminders'
 import Dashboard from './pages/Dashboard'
 import NewVehicle from './pages/NewVehicle'
+import DataCentreGate from './pages/DataCentreGate'
 
 function App() {
   const isResetPasswordPage =
@@ -173,6 +174,17 @@ function App() {
     )
   }
 
+  // The protected Data Centre route checks its own database allowlist.
+  if (window.location.pathname.replace(/\/$/, '') === '/data-centre') {
+    return (
+      <DataCentreGate
+        key={session.user.id + ':' + profile.role}
+        userId={session.user.id}
+        eligible={profile.active === true && ['admin', 'employee'].includes(profile.role)}
+      />
+    )
+  }
+
   if (profile.role === 'customer') {
     return <CustomerDashboard />
   }
@@ -253,6 +265,8 @@ function App() {
 
   return (
     <Dashboard
+      key={session.user.id}
+      userId={session.user.id}
       openVehicleSearch={() =>
         setEmployeePage('vehicle-search')
       }
