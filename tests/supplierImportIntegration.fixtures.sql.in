@@ -11,6 +11,7 @@ DECLARE
   f_id uuid:=gen_random_uuid(); f jsonb; f_changed jsonb; f_latest jsonb; f_stage uuid; f_second uuid; f_third uuid;
   f_case uuid:=gen_random_uuid(); posted_revision_case uuid:=gen_random_uuid();
   e_id uuid:=gen_random_uuid(); e jsonb; e_stage uuid;
+  n_id uuid:=gen_random_uuid(); fresh_id uuid:=gen_random_uuid(); n jsonb; source_rows jsonb; snapshot_run uuid; receipt_id uuid; before_financial integer; source_account uuid:='afd9d182-7e5b-4648-b453-c56988e9180a';
   case_one uuid:=gen_random_uuid(); case_two uuid:=gen_random_uuid(); case_three uuid:=gen_random_uuid(); case_posted uuid:=gen_random_uuid();
 BEGIN
   INSERT INTO __TEST_AUTH__.users(id,allowed) VALUES(reviewer,true),(not_allowed,false);
@@ -26,11 +27,11 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
   PERFORM set_config('dc_sit.actor',reviewer::text,true);
   PERFORM __TEST_PRIVATE__.check_ok(__TEST_APP__.data_centre_supplier_import_posting_status()=false,'posting locked by default');
-  INSERT INTO __TEST_APP__.data_centre_supplier_documents(xero_invoice_id,supplier,invoice_number,invoice_date,currency,invoice_total)
-  VALUES(a_id,'SYNTHETIC TEST SUPPLIER','SIT-A','2026-07-20','EUR',55.35),
-        (b_id,'SYNTHETIC TEST SUPPLIER','SIT-B','2026-07-20','EUR',55.35),
-        (c_id,'SYNTHETIC TEST SUPPLIER','SIT-C','2026-07-20','EUR',55.35),
-        (d_id,'SYNTHETIC TEST SUPPLIER','SIT-D','2026-07-20','EUR',55.35);
+  INSERT INTO __TEST_APP__.data_centre_supplier_documents(xero_invoice_id,supplier,invoice_number,invoice_date,currency,invoice_total,xero_status)
+  VALUES(a_id,'SYNTHETIC TEST SUPPLIER','SIT-A','2026-07-20','EUR',55.35,'AUTHORISED'),
+        (b_id,'SYNTHETIC TEST SUPPLIER','SIT-B','2026-07-20','EUR',55.35,'AUTHORISED'),
+        (c_id,'SYNTHETIC TEST SUPPLIER','SIT-C','2026-07-20','EUR',55.35,'AUTHORISED'),
+        (d_id,'SYNTHETIC TEST SUPPLIER','SIT-D','2026-07-20','EUR',55.35,'AUTHORISED');
   a:='{
     "supplier":"SYNTHETIC TEST SUPPLIER","invoice_number":"SIT-A","invoice_date":"2026-07-20","currency":"EUR","document_kind":"invoice",
     "source_system":"hubdoc","source_document_id":"SIT-A","source_file_name":"synthetic-a.pdf",
@@ -122,8 +123,8 @@ BEGIN
   PERFORM __TEST_PRIVATE__.check_ok((SELECT count(*) FROM __TEST_APP__.data_centre_part_purchases)=5 AND (SELECT count(*) FROM __TEST_APP__.data_centre_supplier_import_receipts)=2,'final fixture totals');
 
   -- Reconciliation regression: the case ledger blocks only the controlled import path.
-  INSERT INTO __TEST_APP__.data_centre_supplier_documents(xero_invoice_id,supplier,invoice_number,invoice_date,currency,invoice_total)
-  VALUES(e_id,'SYNTHETIC TEST SUPPLIER','SIT-E','2026-07-20','EUR',55.35);
+  INSERT INTO __TEST_APP__.data_centre_supplier_documents(xero_invoice_id,supplier,invoice_number,invoice_date,currency,invoice_total,xero_status)
+  VALUES(e_id,'SYNTHETIC TEST SUPPLIER','SIT-E','2026-07-20','EUR',55.35,'AUTHORISED');
   e:=a||jsonb_build_object('invoice_number','SIT-E','source_document_id','SIT-E','source_sha256',repeat('e',64),'source_file_name','synthetic-e.pdf');
   PERFORM set_config('dc_sit.actor',not_allowed::text,true);
   BEGIN
@@ -184,8 +185,8 @@ BEGIN
   PERFORM __TEST_PRIVATE__.check_ok((SELECT count(*) FROM __TEST_APP__.data_centre_part_purchases)=7 AND (SELECT count(*) FROM __TEST_APP__.data_centre_supplier_import_receipts)=3,'reconciliation does not create financial rows itself');
 
   -- Versioned replacement regression: an earlier approval never authorizes newer data.
-  INSERT INTO __TEST_APP__.data_centre_supplier_documents(xero_invoice_id,supplier,invoice_number,invoice_date,currency,invoice_total)
-  VALUES(f_id,'SYNTHETIC TEST SUPPLIER','SIT-F','2026-07-20','EUR',55.35);
+  INSERT INTO __TEST_APP__.data_centre_supplier_documents(xero_invoice_id,supplier,invoice_number,invoice_date,currency,invoice_total,xero_status)
+  VALUES(f_id,'SYNTHETIC TEST SUPPLIER','SIT-F','2026-07-20','EUR',55.35,'AUTHORISED');
   f:=a||jsonb_build_object('invoice_number','SIT-F','source_document_id','SIT-F','source_sha256',repeat('f',64),'source_file_name','synthetic-f.pdf');
   f_changed:=jsonb_set(f,'{lines,0,part_number}','"SIT-CORRECTED"'::jsonb);
   f_latest:=jsonb_set(f_changed,'{lines,0,description}','"Corrected example bearing"'::jsonb);
@@ -257,14 +258,14 @@ BEGIN
   PERFORM __TEST_PRIVATE__.check_ok((SELECT monitor_status FROM __TEST_APP__.data_centre_supplier_import_monitor WHERE xero_invoice_id=b_id)='reconciliation','changed register needs reconciliation');
   PERFORM __TEST_PRIVATE__.check_ok((SELECT monitor_status FROM __TEST_APP__.data_centre_supplier_import_monitor WHERE xero_invoice_id=d_id)='legacy_review','existing purchase without receipt needs reconciliation, not confirmed posted');
 
-  INSERT INTO __TEST_APP__.data_centre_supplier_documents(xero_invoice_id,supplier,invoice_number,invoice_date,currency,invoice_total,import_status,has_attachment)
-  VALUES(g_id,'SYNTHETIC TEST SUPPLIER','SIT-G','2026-08-03','EUR',55.35,'awaiting_original',false),
-        (h_id,'SYNTHETIC TEST SUPPLIER','SIT-H','2026-07-20','EUR',55.35,'awaiting_original',true),
-        (i_id,'SYNTHETIC TEST SUPPLIER','SIT-I','2026-07-20','EUR',55.35,'awaiting_original',true),
-        (j_id,'SYNTHETIC TEST SUPPLIER','SIT-J','2026-09-01','EUR',15.00,'excluded',true),
-        (k_id,'SYNTHETIC TEST SUPPLIER',NULL,NULL,'EUR',10.00,'awaiting_original',false),
-        (l_id,'SYNTHETIC TEST SUPPLIER','SIT-DUP','2026-09-02','EUR',20.00,'awaiting_original',true),
-        (m_id,'SYNTHETIC TEST SUPPLIER','SIT-DUP','2026-09-02','EUR',20.00,'awaiting_original',true);
+  INSERT INTO __TEST_APP__.data_centre_supplier_documents(xero_invoice_id,supplier,invoice_number,invoice_date,currency,invoice_total,import_status,has_attachment,xero_status)
+  VALUES(g_id,'SYNTHETIC TEST SUPPLIER','SIT-G','2026-08-03','EUR',55.35,'awaiting_original',false,'AUTHORISED'),
+        (h_id,'SYNTHETIC TEST SUPPLIER','SIT-H','2026-07-20','EUR',55.35,'awaiting_original',true,'AUTHORISED'),
+        (i_id,'SYNTHETIC TEST SUPPLIER','SIT-I','2026-07-20','EUR',55.35,'awaiting_original',true,'AUTHORISED'),
+        (j_id,'SYNTHETIC TEST SUPPLIER','SIT-J','2026-09-01','EUR',15.00,'excluded',true,'AUTHORISED'),
+        (k_id,'SYNTHETIC TEST SUPPLIER',NULL,NULL,'EUR',10.00,'awaiting_original',false,'AUTHORISED'),
+        (l_id,'SYNTHETIC TEST SUPPLIER','SIT-DUP','2026-09-02','EUR',20.00,'awaiting_original',true,'AUTHORISED'),
+        (m_id,'SYNTHETIC TEST SUPPLIER','SIT-DUP','2026-09-02','EUR',20.00,'awaiting_original',true,'AUTHORISED');
   PERFORM __TEST_PRIVATE__.check_ok(EXISTS(SELECT 1 FROM __TEST_APP__.data_centre_supplier_import_monitor WHERE xero_invoice_id=g_id AND monitor_status='awaiting_extraction' AND invoice_month='2026-08' AND NOT has_attachment),'awaiting extraction distinguished from attachment indicator');
   PERFORM __TEST_PRIVATE__.check_ok(EXISTS(SELECT 1 FROM __TEST_APP__.data_centre_supplier_import_monitor WHERE xero_invoice_id=j_id AND monitor_status='excluded' AND receipt_stage_id IS NULL),'excluded is not posted');
   PERFORM __TEST_PRIVATE__.check_ok(EXISTS(SELECT 1 FROM __TEST_APP__.data_centre_supplier_import_monitor WHERE xero_invoice_id=k_id AND monitor_status='reconciliation' AND invoice_month IS NULL AND register_identity_incomplete),'unknown date retained and missing identity flagged');
@@ -286,5 +287,59 @@ BEGIN
   PERFORM __TEST_PRIVATE__.check_ok((SELECT monitor_status FROM __TEST_APP__.data_centre_supplier_import_monitor WHERE xero_invoice_id=c_id)='posted','correct linked receipt evidence restored');
   PERFORM __TEST_PRIVATE__.check_ok((SELECT count(*) FROM __TEST_APP__.data_centre_supplier_import_monitor)=(SELECT count(DISTINCT xero_invoice_id) FROM __TEST_APP__.data_centre_supplier_documents),'no join multiplication across receipts, cases, stages or reference group');
   PERFORM __TEST_PRIVATE__.check_ok((SELECT count(*) FROM __TEST_APP__.data_centre_part_purchases)=9,'monitor reads do not write purchases');
+  -- Source lifecycle gate: live register, not the uploaded metadata snapshot.
+  INSERT INTO __TEST_APP__.data_centre_supplier_documents(xero_invoice_id,supplier,invoice_number,invoice_date,currency,invoice_total,xero_status)
+    VALUES(n_id,'SYNTHETIC TEST SUPPLIER','SIT-N','2026-07-20','EUR',55.35,'DRAFT');
+  n:=a||jsonb_build_object('invoice_number','SIT-N','source_document_id','SIT-N','source_sha256',repeat('3',64),'source_file_name','synthetic-n.pdf');
+  r:=__TEST_APP__.data_centre_stage_supplier_invoice(n);
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='review' AND r->'issues' @> '[{"code":"source_lifecycle"}]','draft invoice blocked from staging');
+  UPDATE __TEST_APP__.data_centre_supplier_documents SET xero_status='DELETED' WHERE xero_invoice_id=n_id;
+  r:=__TEST_APP__.data_centre_stage_supplier_invoice(n);
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='review' AND r->'issues' @> '[{"code":"source_lifecycle"}]','deleted invoice blocked');
+  UPDATE __TEST_APP__.data_centre_supplier_documents SET xero_status='VOIDED' WHERE xero_invoice_id=n_id;
+  r:=__TEST_APP__.data_centre_stage_supplier_invoice(n);
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='review' AND r->'issues' @> '[{"code":"source_lifecycle"}]','voided invoice blocked');
+  UPDATE __TEST_APP__.data_centre_supplier_documents SET xero_status=NULL WHERE xero_invoice_id=n_id;
+  r:=__TEST_APP__.data_centre_stage_supplier_invoice(n);
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='review' AND r->'issues' @> '[{"code":"source_lifecycle"}]','unknown lifecycle blocked');
+  UPDATE __TEST_APP__.data_centre_supplier_documents SET xero_status='PAID' WHERE xero_invoice_id=n_id;
+  r:=__TEST_APP__.data_centre_stage_supplier_invoice(n);
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='staged','paid invoice is eligible subject to normal verification');
+  UPDATE __TEST_APP__.data_centre_supplier_documents SET xero_status='SUBMITTED' WHERE xero_invoice_id=i_id;
+  r:=__TEST_APP__.data_centre_review_supplier_original(i_stage,repeat('2',64),'synthetic-i.pdf',100,confirmed);
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='review' AND r->'issues' @> '[{"code":"source_lifecycle"}]','status changed before approval blocks review');
+  UPDATE __TEST_APP__.data_centre_supplier_documents SET xero_status='VOIDED' WHERE xero_invoice_id=h_id;
+  r:=__TEST_APP__.data_centre_finalize_supplier_invoice(h_stage,true);
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='review' AND r->'issues' @> '[{"code":"source_lifecycle"}]','status changed after approval blocks posting');
+  PERFORM __TEST_PRIVATE__.check_ok(EXISTS(SELECT 1 FROM __TEST_APP__.data_centre_supplier_import_monitor WHERE xero_invoice_id=h_id AND source_lifecycle_blocked AND monitor_status='reconciliation' AND xero_status='VOIDED'),'monitor shows changed lifecycle as reconciliation');
+  SELECT count(*) INTO before_financial FROM __TEST_APP__.data_centre_part_purchases;
+
+  -- A reviewer-uploaded source snapshot remains unverified and can only write the audit tables.
+  source_rows:=jsonb_build_array(
+    jsonb_build_object('xero_invoice_id',n_id,'supplier','SYNTHETIC TEST SUPPLIER','invoice_number','SIT-N','invoice_date','2026-07-20','currency','EUR','invoice_total','55.35','xero_status','PAID','has_attachment',false),
+    jsonb_build_object('xero_invoice_id',h_id,'supplier','SYNTHETIC TEST SUPPLIER','invoice_number','SIT-H','invoice_date','2026-07-20','currency','EUR','invoice_total','57.00','xero_status','DRAFT','has_attachment',true),
+    jsonb_build_object('xero_invoice_id',fresh_id,'supplier','SYNTHETIC TEST SUPPLIER','invoice_number','SIT-DUP','invoice_date','2026-07-20','currency','EUR','invoice_total','12.00','xero_status','AUTHORISED','has_attachment',true,'unnecessary_contact','discard me'));
+  PERFORM set_config('dc_sit.actor','',true);
+  BEGIN PERFORM __TEST_APP__.data_centre_record_supplier_sync_run(source_account,'2026-07-01','2026-07-31',3,'["2026-08-01T10:00:00"]',source_rows); RAISE EXCEPTION 'Missing-session sync unexpectedly returned'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  PERFORM set_config('dc_sit.actor',not_allowed::text,true);
+  BEGIN PERFORM __TEST_APP__.data_centre_record_supplier_sync_run(source_account,'2026-07-01','2026-07-31',3,'["2026-08-01T10:00:00"]',source_rows); RAISE EXCEPTION 'Non-reviewer sync unexpectedly returned'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  PERFORM set_config('dc_sit.actor',reviewer::text,true);
+  BEGIN PERFORM __TEST_APP__.data_centre_record_supplier_sync_run(gen_random_uuid(),'2026-07-01','2026-07-31',3,'["2026-08-01T10:00:00"]',source_rows); RAISE EXCEPTION 'Wrong organisation unexpectedly returned'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+  BEGIN PERFORM __TEST_APP__.data_centre_record_supplier_sync_run(source_account,'2026-07-01','2026-07-31',4,'["2026-08-01T10:00:00"]',source_rows); RAISE EXCEPTION 'Wrong count unexpectedly returned'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+  BEGIN PERFORM __TEST_APP__.data_centre_record_supplier_sync_run(source_account,'2026-07-01','2026-07-31',2,'["2026-08-01T10:00:00"]',jsonb_build_array(source_rows->0,source_rows->0)); RAISE EXCEPTION 'Repeated ID unexpectedly returned'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+  BEGIN PERFORM __TEST_APP__.data_centre_record_supplier_sync_run(source_account,'2026-08-01','2026-08-31',3,'["2026-09-01T10:00:00"]',source_rows); RAISE EXCEPTION 'Out-of-period invoice unexpectedly returned'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+  r:=__TEST_APP__.data_centre_record_supplier_sync_run(source_account,'2026-07-01','2026-07-31',3,'["2026-08-01T10:00:00"]',source_rows); snapshot_run:=(r->>'run_id')::uuid;
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='recorded' AND r->>'source_coverage'='unverified' AND r->>'purchase_rows_written'='0','snapshot recorded but not applied');
+  PERFORM __TEST_PRIVATE__.check_ok(EXISTS(SELECT 1 FROM __TEST_APP__.data_centre_supplier_sync_candidates WHERE run_id=snapshot_run AND xero_invoice_id=n_id AND comparison_status='unchanged' AND 'attachment_not_reported'=ANY(issue_codes)),'exact prior metadata comparison');
+  PERFORM __TEST_PRIVATE__.check_ok(EXISTS(SELECT 1 FROM __TEST_APP__.data_centre_supplier_sync_candidates WHERE run_id=snapshot_run AND xero_invoice_id=h_id AND comparison_status='changed' AND 'source_lifecycle'=ANY(issue_codes)),'changed source and lifecycle flagged');
+  PERFORM __TEST_PRIVATE__.check_ok(EXISTS(SELECT 1 FROM __TEST_APP__.data_centre_supplier_sync_candidates WHERE run_id=snapshot_run AND xero_invoice_id=fresh_id AND comparison_status='new_record' AND 'repeated_reference'=ANY(issue_codes)),'new ID cross-month repeated reference flagged');
+  PERFORM __TEST_PRIVATE__.check_ok(EXISTS(SELECT 1 FROM __TEST_APP__.data_centre_supplier_sync_candidates WHERE run_id=snapshot_run AND xero_invoice_id=a_id AND comparison_status='not_returned' AND 'source_coverage_unverified'=ANY(issue_codes)),'not returned is not deletion');
+  PERFORM __TEST_PRIVATE__.check_ok(NOT EXISTS(SELECT 1 FROM __TEST_APP__.data_centre_supplier_sync_runs WHERE id=snapshot_run AND source_snapshot::text LIKE '%discard me%'),'extra metadata discarded');
+  r:=__TEST_APP__.data_centre_record_supplier_sync_run(source_account,'2026-07-01','2026-07-31',3,'["2026-08-01T10:00:00"]',jsonb_build_array(source_rows->2,source_rows->0,source_rows->1));
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='already_recorded' AND (r->>'run_id')::uuid=snapshot_run AND (SELECT count(*) FROM __TEST_APP__.data_centre_supplier_sync_runs)=1,'ordered retry preserves single run');
+  r:=__TEST_APP__.data_centre_record_supplier_sync_run(source_account,'2026-07-01','2026-07-31',0,'[]','[]'); receipt_id:=(r->>'run_id')::uuid;
+  PERFORM __TEST_PRIVATE__.check_ok(r->>'status'='recorded' AND r->>'source_count'='0' AND EXISTS(SELECT 1 FROM __TEST_APP__.data_centre_supplier_sync_candidates WHERE run_id=receipt_id AND comparison_status='not_returned'),'empty request only records unverified absence');
+  PERFORM __TEST_PRIVATE__.check_ok((SELECT count(*) FROM __TEST_APP__.data_centre_supplier_sync_runs)=2 AND NOT EXISTS(SELECT 1 FROM __TEST_APP__.data_centre_supplier_documents WHERE xero_invoice_id=fresh_id) AND (SELECT xero_status FROM __TEST_APP__.data_centre_supplier_documents WHERE xero_invoice_id=h_id)='VOIDED' AND (SELECT invoice_total FROM __TEST_APP__.data_centre_supplier_documents WHERE xero_invoice_id=h_id)=55.35 AND (SELECT count(*) FROM __TEST_APP__.data_centre_part_purchases)=before_financial,'sync never alters register or financial data');
+  PERFORM __TEST_PRIVATE__.check_ok(NOT has_table_privilege('authenticated','__TEST_APP__.data_centre_supplier_sync_runs','INSERT') AND NOT has_table_privilege('authenticated','__TEST_APP__.data_centre_supplier_sync_candidates','UPDATE') AND NOT has_table_privilege('anon','__TEST_APP__.data_centre_supplier_sync_runs','SELECT'),'client roles cannot write audit tables and anonymous reads denied');
 END $fixture$;
 
