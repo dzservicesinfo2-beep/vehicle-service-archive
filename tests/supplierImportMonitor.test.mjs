@@ -14,3 +14,4 @@ test('partial, duplicate or unrecognized snapshot fails closed',()=>{assert.deep
 test('CSV text values are quoted and formula-like text neutralized',()=>{const csv=monitorCsv([item(1,'posted',{supplier:'=Test',invoice_number:'A,"B"',invoice_total:-10})]);assert.ok(csv.includes('"\'=Test"'));assert.ok(csv.includes('"A,""B"""'));assert.ok(csv.includes('"-10"'))})
 test('Dublin month boundary is calendar local time',()=>assert.equal(dublinMonth(new Date('2026-07-31T23:30:00Z')),'2026-08'))
 
+test('lifecycle holds are counted, filterable and exported',()=>{const r=item(10,'reconciliation',{xero_status:'DRAFT',source_lifecycle_blocked:true});assert.equal(monitorSummary([...rows,r]).lifecycleBlocked,1);assert.deepEqual(monitorFilter([...rows,r],{status:'lifecycle_blocked'}).map(x=>x.xero_invoice_id),['10']);assert.ok(monitorCsv([r]).includes('"DRAFT","Yes"'))})
