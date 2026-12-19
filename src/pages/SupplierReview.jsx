@@ -5,6 +5,7 @@ import SupplierImportQueue from './SupplierImportQueue'
 import SupplierReconciliation from './SupplierReconciliation'
 import SupplierImportMonitor from './SupplierImportMonitor'
 import SupplierMonthlySync from './SupplierMonthlySync'
+import SupplierOriginalWorklist from './SupplierOriginalWorklist'
 import { proposePartMatches } from '../lib/partMatchCandidates'
 import { candidateStatuses, documentStatuses, documentMonth, documentSummary, supplierOptions, monthOptions, filterSupplierDocuments, candidateSummary, filterCandidateReviews, reviewPage } from '../lib/supplierReviewModel'
 
@@ -157,8 +158,8 @@ export default function SupplierReview({active}){
   if(!active)return null
   return <section aria-label="Supplier invoice review" className="dc-workspace" style={{padding:0}}>
     <div className="dc-card-heading"><div><h2>Supplier invoice review</h2><p>Review metadata and candidate links before importing or confirming parts.</p></div><div className="dc-toolbar"><button type="button" onClick={reload}>Refresh records</button></div></div>
-    <div className="dc-tabs"><button type="button" aria-pressed={view==='monitor'} onClick={()=>setView('monitor')}>Monthly monitor</button><button type="button" aria-pressed={view==='monthlySync'} onClick={()=>setView('monthlySync')}>Sync preview</button><button type="button" aria-pressed={view==='documents'} onClick={()=>setView('documents')}>Invoice register</button><button type="button" aria-pressed={view==='matches'} onClick={()=>setView('matches')}>Part matching</button><button type="button" aria-pressed={view==='validation'} onClick={()=>setView('validation')}>Import validation</button><button type="button" aria-pressed={view==='queue'} onClick={()=>setView('queue')}>Import queue</button><button type="button" aria-pressed={view==='reconciliation'} onClick={()=>{setReconciliationTarget(null);setView('reconciliation')}}>Reconciliation</button></div>
-    {view==='monitor'?<SupplierImportMonitor refreshKey={refresh} onReport={reportCase} onQueue={()=>setView('queue')}/>:view==='monthlySync'?<SupplierMonthlySync refreshKey={refresh}/>:view==='documents'?<>
+    <div className="dc-tabs"><button type="button" aria-pressed={view==='monitor'} onClick={()=>setView('monitor')}>Monthly monitor</button><button type="button" aria-pressed={view==='monthlySync'} onClick={()=>setView('monthlySync')}>Sync preview</button><button type="button" aria-pressed={view==='originals'} onClick={()=>setView('originals')}>Original batches</button><button type="button" aria-pressed={view==='documents'} onClick={()=>setView('documents')}>Invoice register</button><button type="button" aria-pressed={view==='matches'} onClick={()=>setView('matches')}>Part matching</button><button type="button" aria-pressed={view==='validation'} onClick={()=>setView('validation')}>Import validation</button><button type="button" aria-pressed={view==='queue'} onClick={()=>setView('queue')}>Import queue</button><button type="button" aria-pressed={view==='reconciliation'} onClick={()=>{setReconciliationTarget(null);setView('reconciliation')}}>Reconciliation</button></div>
+    {view==='monitor'?<SupplierImportMonitor refreshKey={refresh} onReport={reportCase} onQueue={()=>setView('queue')}/>:view==='monthlySync'?<SupplierMonthlySync refreshKey={refresh}/>:view==='originals'?<SupplierOriginalWorklist refreshKey={refresh}/>:view==='documents'?<>
       {documentState==='loading'?<p role="status">Loading supplier documents…</p>:documentState==='error'?<p role="alert">Could not load supplier documents. Refresh records to retry.</p>:<>
         <div className="dc-values">
           <Field label="Supplier document records" value={summaries.total}/>
