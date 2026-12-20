@@ -14,7 +14,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from supplier_original_extract import (MAX_JSON, PATTERNS, strict_json, require,
-    verified_documents, extract_pages, monetary)
+    verified_documents, extract_pages, monetary, credit_evidence)
 from supplier_original_review import (check_packet, decimal, rounded, INVOICE_MONEY, LINE_MONEY)
 from supplier_vehicle_match import packet_report, read_snapshot, registration_key, evidence_for
 
@@ -79,6 +79,7 @@ def verify_review_values(packet):
     review = packet["review"]
     invoice = review["invoice"]
     require(invoice.get("document_kind") == "invoice", "Explicit positive invoice review required")
+    require(not credit_evidence(packet["transcript"]), "Possible credit requires separate reconciliation")
     document_text = evidence_text(packet, "invoice.document_kind")
     require(re.search(r"\binvoice\b", document_text, re.I) and not re.search(r"\bcredit\s+note\b", document_text, re.I),
             "Document kind evidence is not an invoice")

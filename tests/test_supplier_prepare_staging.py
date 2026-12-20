@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from supplier_handoff_fixture import create_fixture, ID
-from supplier_prepare_staging import prepare_batch
+from supplier_prepare_staging import prepare_batch, verify_review_values
 
 
 class HandoffTests(unittest.TestCase):
@@ -85,6 +85,11 @@ class HandoffTests(unittest.TestCase):
         self.packet["review"]["invoice"]["document_kind"]="credit_note"
         self.save_packet()
         self.assertIn("positive invoice",self.hold()["documents"][0]["reason"])
+
+    def test_sales_credit_elsewhere_in_transcript_blocks_positive_review(self):
+        self.packet["transcript"][0]["lines"].append({"line": 999, "text": "Sales Credit"})
+        with self.assertRaisesRegex(ValueError, "Possible credit"):
+            verify_review_values(self.packet)
 
     def test_rrp_vat_basis_inconsistent(self):
         self.packet["review"]["lines"][0]["retail_vat_included"]=False

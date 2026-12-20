@@ -236,6 +236,17 @@ def candidate_fields(pages):
     return {key: values for key, values in hints.items() if values}, possible_rows
 
 
+def credit_evidence(pages):
+    """A positive document-list amount can belong to a supplier credit."""
+    for page in pages:
+        content = "\n".join(line["text"] for line in page["lines"])
+        if re.search(r"\b(?:sales\s+credit|credit\s+(?:note|memo))\b", content, re.I):
+            return True
+        if re.search(r"\b(?:grand\s+)?total\s*:?\s*(?:€\s*[-−]|[-−]\s*€)\s*\d", content, re.I):
+            return True
+    return False
+
+
 def review_packet(doc, pages):
     hints, rows = candidate_fields(pages)
     return {
@@ -286,6 +297,9 @@ def scan(manifest_path, originals, output):
                     packet["warnings"].append("Table pass unavailable. Inspect the complete original.")
             status = "needs_original_review" if any(p["lines"] for p in pages) else "held_no_readable_text"
             packet["status"] = status
+            if credit_evidence(pages):
+                status = packet["status"] = "held_possible_credit"
+                packet["warnings"].append("Check supplier credit against the original purchase before allocation.")
         except (OSError, ValueError, subprocess.SubprocessError, ImportError) as exc:
             status = "held_extraction_error"
             packet = {"schema_version": 1, "status": status, "register_candidate": {

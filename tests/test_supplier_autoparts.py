@@ -4,6 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from supplier_autoparts import table_hint, reference_warning
+from supplier_original_extract import credit_evidence
 
 HEADER = "Qty Part No Description Locn RRP VAT% Nett Ext"
 ROW = "2 XYZ123 Filter 10.00 23.00 5.00 10.00"
@@ -14,6 +15,15 @@ def parse(*texts):
 
 
 class TableReview(unittest.TestCase):
+    def test_inventory_count_outside_extended_amount(self):
+        self.assertTrue(parse(HEADER, ROW + " (3)")["gross_matches_register"])
+        self.assertFalse(parse(HEADER, ROW + " (3.99)")["rows"])
+
+    def test_credit_header_overrides_invoice_number_label(self):
+        for value in ["Sales Credit", "Credit Note", "Credit Memo", "Total €-12.30", "Total -€12.30"]:
+            self.assertTrue(credit_evidence([{"lines": [{"text": value}, {"text": "Invoice No: TEST"}]}]))
+        self.assertFalse(credit_evidence([{"lines": [{"text": "Sales Invoice"}, {"text": "Total €12.30"}]}]))
+
     def test_scoped_to_table(self):
         self.assertFalse(parse(ROW)["rows"])
         self.assertFalse(parse(HEADER, "*** footer", ROW)["rows"])

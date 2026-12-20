@@ -13,7 +13,7 @@ ROW = re.compile(
     r"^[ |]*(?P<quantity>[1-9]\d{0,4})\s+(?P<part_number>[A-Z0-9][A-Z0-9./-]{1,39})\s+"
     r"(?P<description>.{1,200}?)\s+(?P<rrp>\d{1,7}\.\d{2})\s+"
     r"(?P<rate>\d{1,2}\.\d{2})\s+(?P<unit>\d{1,7}\.\d{2})\s+"
-    r"(?P<net>\d{1,8}\.\d{2})(?:\s+[^\d\s+-]{1,8})?\s*$", re.ASCII)
+    r"(?P<net>\d{1,8}\.\d{2})(?:\s+(?:[^\d\s+-]{1,8}|\(-?\d{1,6}\)))?\s*$", re.ASCII)
 MARKER = re.compile(r"\bComing\s+Back\s+\d{1,2}\.\d{2}\s+0\.00\s+0\.00(?:\s|$)", re.I)
 
 
