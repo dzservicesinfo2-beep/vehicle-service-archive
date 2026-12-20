@@ -269,6 +269,21 @@ def scan(manifest_path, originals, output):
         try:
             pages = extract_pages(data, doc["source_format"])
             packet = review_packet(doc, pages)
+            if (doc["supplier"] == "Advanced Autoparts" and doc["source_format"] == "jpeg"
+                    and doc["currency"] == "EUR" and len(pages) == 1):
+                try:
+                    from supplier_autoparts import photo_hints, reference_warning
+                    ambiguity = reference_warning(doc["invoice_number"], pages)
+                    if ambiguity:
+                        packet["reference_warning"] = ambiguity
+                        packet["warnings"].append("Check the printed invoice prefix against the register.")
+                    packet["table_hint_passes"] = photo_hints(
+                        data, pages, monetary(doc["register_gross"]), MAX_PIXELS)
+                    packet["warnings"].append(
+                        "Table OCR passes overlap. Never add them together. Check the full page, "
+                        "including continuation lines, quantities, zero markers and printed totals.")
+                except (OSError, ValueError, subprocess.SubprocessError, ImportError):
+                    packet["warnings"].append("Table pass unavailable. Inspect the complete original.")
             status = "needs_original_review" if any(p["lines"] for p in pages) else "held_no_readable_text"
             packet["status"] = status
         except (OSError, ValueError, subprocess.SubprocessError, ImportError) as exc:
