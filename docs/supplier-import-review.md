@@ -162,3 +162,11 @@ Observed at 23:20 UTC: all 13 named database checks passed; 758 register identif
 4. Test both authorised signed-in users and a non-authorised account through the preview; test concurrent drafts/reviews in an isolated environment. The database-level preflight alone does not demonstrate real session behaviour.
 5. Existing shared-portal security-advisor items (five warnings outside the Data Centre scope) remain for review before live rollout; no changes were made to the shared portal security settings. Obtain explicit owner release approval after documented acceptance. Production posting remains locked.
 
+
+## 20 December 2026 — authenticated-original pilot checkpoint
+
+Authenticated Hubdoc access succeeded; the root view displayed 635 documents. This is a source-screen observation, not verified historical coverage. The bulk-download control did not return a confirmed output. Five selected October Advanced Autoparts original photographs were retrieved individually, with matching visible source metadata and registered gross totals (€119.54 aggregate). All five files have distinct SHA-256 fingerprints and are retained privately; no original documents, invoice identifiers, registrations, or OCR transcripts are included in this repository. No TinyFish credits were spent.
+
+The photographs exposed EXIF orientation 6. The OCR preprocessor now verifies the original, normalises EXIF orientation in a temporary derivative, and retains the original byte identity. A synthetic mobile-camera rotation regression confirms readable extraction and unchanged original bytes. The five genuine originals now yield readable review transcripts; structured rows, vehicle associations, line-level VAT and RRP basis require evidence and authorised original review. No financial or staging writes were made. Coverage and root bulk export remain unverified. Financial posting remains locked; original review is not claimed complete.
+
+157/157 local regression tests passed (121 JavaScript, 36 Python). Earlier database and isolated rollback checks remain historical evidence, not newly executed here. Next: reconcile every genuine source line and test the authorised review workflow while retaining all existing holds.

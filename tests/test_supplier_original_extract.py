@@ -162,6 +162,27 @@ class OfflineOriginalTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "already exists"):
             scan(self.root / "manifest.json", self.originals, self.root / "out")
 
+    def test_mobile_exif_orientation_preserves_original(self):
+        from PIL import Image, ImageDraw, ImageFont
+        image = Image.new("RGB", (1700, 900), "white")
+        drawer = ImageDraw.Draw(image)
+        font = ImageFont.truetype("DejaVuSans.ttf", 50)
+        drawer.text((50, 50), "Invoice Number: ORIENT-100", fill="black", font=font)
+        drawer.text((50, 160), "Quantity: 2", fill="black", font=font)
+        # A camera stores sideways pixels; orientation 6 displays clockwise.
+        sideways = image.transpose(Image.Transpose.ROTATE_90)
+        exif = sideways.getexif()
+        exif[274] = 6
+        path = self.root / "mobile.jpg"
+        sideways.save(path, exif=exif, quality=95)
+        before = path.read_bytes()
+        pages = extract_pages(before, "jpeg")
+        fields, _ = candidate_fields(pages)
+        self.assertEqual(fields["invoice_number"][0]["value"], "ORIENT-100")
+        self.assertEqual(fields["quantity"][0]["value"], "2")
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(pages[0]["method"], "ocr")
+
     def test_scanned_pdf_ocr(self):
         from PIL import Image, ImageDraw, ImageFont
         image = Image.new("RGB", (1700, 900), "white")

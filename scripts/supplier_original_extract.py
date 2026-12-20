@@ -152,11 +152,24 @@ def run_text(args, timeout=30):
 
 
 def ocr_image(path):
-    from PIL import Image
+    from PIL import Image, ImageOps
     with Image.open(path) as im:
         require(im.width * im.height <= MAX_PIXELS, "Image pixel limit exceeded")
         require(getattr(im, "n_frames", 1) == 1, "Multiple image frames unsupported")
         im.verify()
+    # Read orientation only after validation, on a fresh instance: PNG EXIF
+    # access can load pixels and make Pillow's verify() unavailable.
+    with Image.open(path) as im:
+        orientation = im.getexif().get(274, 1)
+    # Mobile photographs often store raw sideways pixels and an EXIF display
+    # orientation. OCR must read the same orientation as the original viewer.
+    # Preserve source bytes and fingerprint; the normalised raster is temporary.
+    if orientation in (2, 3, 4, 5, 6, 7, 8):
+        with tempfile.TemporaryDirectory(prefix="supplier-ocr-orient-") as directory:
+            normalized = Path(directory) / "oriented.png"
+            with Image.open(path) as im:
+                ImageOps.exif_transpose(im).convert("RGB").save(normalized)
+            return run_text(["tesseract", str(normalized), "stdout", "-l", "eng"], timeout=45)
     return run_text(["tesseract", str(path), "stdout", "-l", "eng"], timeout=45)
 
 
